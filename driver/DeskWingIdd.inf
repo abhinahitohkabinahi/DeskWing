@@ -1,0 +1,63 @@
+; DeskWingIdd.inf - Independent UMDF 2 Indirect Display Driver
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%ManufacturerName%
+CatalogFile=DeskWingIdd.cat
+DriverVer=12/15/2026,1.0.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%ManufacturerName%=Standard,NT$ARCH$.10.0...17763
+
+[Standard.NT$ARCH$.10.0...17763]
+%DeviceName%=DeskWingIdd_Install, Root\DeskWingIdd
+
+[SourceDisksFiles]
+DeskWingIdd.dll=1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF
+
+[DeskWingIdd_Install.NT]
+CopyFiles=UMDriverCopy
+
+[DeskWingIdd_Install.NT.HW]
+AddReg=DeskWingIdd_AddReg
+
+[DeskWingIdd_AddReg]
+HKR,,UpperFilters,0x00010000,"IndirectKmd"
+HKR,"WUDF","HostProcessDbgBreakOnStart",0x00010001,0
+
+[DeskWingIdd_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[WUDFRD_ServiceInstall]
+DisplayName=%WudfRdDisplayName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WUDFRd.sys
+
+[DeskWingIdd_Install.NT.Wdf]
+UmdfService=DeskWingIdd,DeskWingIdd_UmDriverInstall
+UmdfServiceOrder=DeskWingIdd
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+
+[DeskWingIdd_UmDriverInstall]
+UmdfLibraryVersion=$UMDFVERSION$
+ServiceBinary=%12%\UMDF\DeskWingIdd.dll
+UmdfExtensions=IddCx0102
+
+[UMDriverCopy]
+DeskWingIdd.dll
+
+[Strings]
+ManufacturerName="DeskWing"
+DeviceName="DeskWing Virtual Display Adapter"
+DiskName="DeskWing Installation Media"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"

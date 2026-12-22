@@ -1,0 +1,38 @@
+# Build outputs
+build/
+out/
+bin/
+obj/
+x64/
+ARM64/
+Debug/
+Release/
+*.exe
+*.dll
+*.sys
+*.pdb
+*.lib
+*.exp
+*.ilk
+*.obj
+*.log
+*.tlog
+*.lastbuildstate
+
+# Android / Gradle
+viewer/.gradle/
+viewer/local.properties
+viewer/build/
+viewer/app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE / OS
+.vs/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db

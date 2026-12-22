@@ -1,0 +1,49 @@
+cmake_minimum_required(VERSION 3.20)
+project(DeskWingHost LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_executable(deskwing-host
+    main.cpp
+    h264_encoder.cpp
+    dxgi_capture.cpp
+    input_injector.cpp
+    named_pipe_server.cpp
+    trust_store.cpp
+    tls_transport.cpp
+    lan_discovery.cpp
+    usb_aoa.cpp
+    window_capture.cpp
+    display_topology.cpp
+    driver_broker.cpp
+    audio_capture.cpp
+)
+
+target_include_directories(deskwing-host PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../protocol
+)
+
+target_link_libraries(deskwing-host PRIVATE
+    d3d11
+    dxgi
+    mfplat
+    mfuuid
+    mfreadwrite
+    mf
+    ws2_32
+    winmm
+    secur32
+    crypt32
+    bcrypt
+    setupapi
+    dwmapi
+    ole32
+)
+
+target_compile_definitions(deskwing-host PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    UNICODE
+    _UNICODE
+)
