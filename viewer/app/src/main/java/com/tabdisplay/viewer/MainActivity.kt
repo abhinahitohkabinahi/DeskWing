@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
     private var uiState by mutableStateOf("Idle") // Idle, Connecting, WaitingForApproval, Streaming, Blanked
     private var statusMessage by mutableStateOf("Select USB ADB or LAN Wi-Fi to extend or share your Windows desktop.")
     private var statusIsError by mutableStateOf(false)
-    private var statsText by mutableStateOf("0.0 fps / 60 Hz · 2560×1600")
+    private var statsText by mutableStateOf("Waiting for video")
     private var hwCodecName by mutableStateOf("Hardware AVC")
     private var toolbarExpanded by mutableStateOf(false)
     private var showGestureGuide by mutableStateOf(false)
@@ -179,7 +179,8 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        hwCodecName = decoder.queryHardwareSupport(2560, 1600, 60)
+        val metrics = resources.displayMetrics
+        hwCodecName = decoder.queryHardwareSupport(metrics.widthPixels, metrics.heightPixels, 60)
         startLanDiscovery()
 
         setContent {
@@ -337,7 +338,7 @@ class MainActivity : ComponentActivity() {
                                     name = "PC ($ip)",
                                     ip = ip,
                                     port = port,
-                                    transportLabel = "LAN Wi-Fi mTLS",
+                                    transportLabel = "LAN Wi-Fi TLS",
                                     isTls = true,
                                     fingerprintPrefix = fp
                                 )
@@ -413,8 +414,8 @@ class MainActivity : ComponentActivity() {
                 .background(InkCanvas)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            val isWideTablet = maxWidth >= 600.dp && maxHeight >= 480.dp
-            if (isWideTablet) {
+            val useWideLayout = maxWidth >= 600.dp && maxHeight >= 480.dp
+            if (useWideLayout) {
                 Row(
                     modifier = Modifier.fillMaxSize().padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
@@ -605,7 +606,7 @@ class MainActivity : ComponentActivity() {
                     border = BorderStroke(1.dp, InkBorder),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("+ Add LAN PC (Wi-Fi mTLS)", color = PearlText, fontSize = 13.sp)
+                    Text("+ Add LAN PC (Wi-Fi TLS)", color = PearlText, fontSize = 13.sp)
                 }
             }
         }
@@ -691,7 +692,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Text(
                         text = when (touchMode) {
-                            Protocol.TouchMode.VIEW_ONLY -> "View only: tablet screen cannot send clicks or keyboard input."
+                            Protocol.TouchMode.VIEW_ONLY -> "View only: mouse and keyboard input are disabled."
                             Protocol.TouchMode.DIRECT_TOUCH -> "Direct touch (requires PC approval): tap, drag, stylus hover, long-press right-click, two-finger scroll."
                             Protocol.TouchMode.TRACKPAD -> "Trackpad (requires PC approval): relative cursor movement, tap to click, two-finger tap right-click, two-finger scroll."
                         },
@@ -1001,7 +1002,7 @@ class MainActivity : ComponentActivity() {
         AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = InkSurface,
-            title = { Text("Add LAN PC (mTLS)", color = PearlText) },
+            title = { Text("Add LAN PC (TLS)", color = PearlText) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1379,7 +1380,7 @@ class MainActivity : ComponentActivity() {
                     val (tlsSock, fp) = LanDiscovery.connectPinnedTls(host.ip, host.port, host.fingerprintPrefix)
                     runOnUiThread {
                         if (sessionGen.get() == myGen) {
-                            verificationBanner = "TLS Pinned · Host FP: ${fp.take(12)}..."
+                            verificationBanner = "TLS · Host FP: ${fp.take(12)}..."
                         }
                     }
                     tlsSock

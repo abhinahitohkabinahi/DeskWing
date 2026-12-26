@@ -56,7 +56,12 @@ bool DriverBroker::Open() {
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
-    return m_devHandle != INVALID_HANDLE_VALUE;
+    if (m_devHandle == INVALID_HANDLE_VALUE) return false;
+    DWORD bytes = 0;
+    if (DeviceIoControl(m_devHandle, tabdisplay::driver::IOCTL_DESKWING_ADAPTER_READY,
+                        nullptr, 0, nullptr, 0, &bytes, nullptr)) return true;
+    Close();
+    return false;
 }
 
 void DriverBroker::Close() {

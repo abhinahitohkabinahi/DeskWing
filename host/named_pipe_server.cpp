@@ -51,6 +51,10 @@ bool NamedPipeServer::Start(CommandHandler onCommand) {
     std::wstring sid = GetCurrentUserSidString();
     if (sid.empty()) sid = L"LOCAL";
     m_pipeName = L"\\\\.\\pipe\\DeskWingHost_" + sid;
+#ifdef DESKWING_ISOLATED_PIPE_TEST
+    // Never send the test's stop command to a live desktop session.
+    m_pipeName += L"_test_" + std::to_wstring(GetCurrentProcessId());
+#endif
     // Restrict pipe access strictly to the current user SID + LocalSystem
     m_sddl = L"D:(A;;GA;;;" + sid + L")(A;;GA;;;SY)";
 

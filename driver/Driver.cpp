@@ -6,6 +6,14 @@ using Microsoft::WRL::ComPtr;
 
 namespace tabdisplay::driver {
 
+// WDF zeroes context memory before the asynchronous completion can run.
+struct AdapterContext { LONG ready; };
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(AdapterContext, GetAdapterContext)
+
+static bool AdapterReady(IDDCX_ADAPTER adapter) {
+    return adapter && InterlockedCompareExchange(&GetAdapterContext(adapter)->ready, 0, 0) == 1;
+}
+
 static void BuildStableEdid(BYTE outEdid[128], UINT32 serialNumber) {
     std::memset(outEdid, 0, 128);
     const BYTE header[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
@@ -40,7 +48,7 @@ static void BuildStableEdid(BYTE outEdid[128], UINT32 serialNumber) {
     outEdid[127] = static_cast<BYTE>(256 - sum);
 }
 
-static DISPLAYCONFIG_VIDEO_SIGNAL_INFO MakeSignalInfo(UINT w, UINT h, UINT hz) {
+static DISPLAYCONFIG_VIDEO_SIGNAL_INFO MakeSignalInfo(UINT w, UINT h, UINT hz, bool target = false) {
     DISPLAYCONFIG_VIDEO_SIGNAL_INFO info{};
     UINT totalW = w + 160;
     UINT totalH = h + 52;
@@ -54,7 +62,7 @@ static DISPLAYCONFIG_VIDEO_SIGNAL_INFO MakeSignalInfo(UINT w, UINT h, UINT hz) {
     info.totalSize.cx = totalW;
     info.totalSize.cy = totalH;
     info.AdditionalSignalInfo.videoStandard = 255;
-    info.AdditionalSignalInfo.vSyncFreqDivider = 0;
+    info.AdditionalSignalInfo.vSyncFreqDivider = target ? 1 : 0;
     info.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
     return info;
 }
@@ -289,7 +297,13 @@ static void EvtIoDeviceControl(
     size_t bytesReturned = 0;
     ULONG requestorPid = WdfRequestGetRequestorProcessId(request);
 
-    if (ioControlCode == IOCTL_DESKWING_CREATE_MONITOR) {
+    if (ioControlCode == IOCTL_DESKWING_ADAPTER_READY) {
+        status = AdapterReady(devCtx->adapter) ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+    } else if (ioControlCode == IOCTL_DESKWING_CREATE_MONITOR) {
+        if (!AdapterReady(devCtx->adapter)) {
+            WdfRequestComplete(request, STATUS_DEVICE_NOT_READY);
+            return;
+        }
         CreateMonitorRequest* req = nullptr;
         if (requestorPid != 0 &&
             NT_SUCCESS(WdfRequestRetrieveInputBuffer(request, sizeof(CreateMonitorRequest), reinterpret_cast<PVOID*>(&req), nullptr)) &&
@@ -395,10 +409,28 @@ static void EvtIoDeviceControl(
 }
 
 static NTSTATUS EvtAdapterInitFinished(IDDCX_ADAPTER adapterObject, const IDARG_IN_ADAPTER_INIT_FINISHED* pInArgs) {
-    UNREFERENCED_PARAMETER(adapterObject);
+    auto* ctx = GetAdapterContext(adapterObject);
     if (!NT_SUCCESS(pInArgs->AdapterInitStatus)) {
         return pInArgs->AdapterInitStatus;
     }
+    InterlockedExchange(&ctx->ready, 1);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtCommitModes(IDDCX_ADAPTER, const IDARG_IN_COMMITMODES*) {
+    // The swap-chain callbacks handle the entire virtual display pipeline.
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtParseDescription(const IDARG_IN_PARSEMONITORDESCRIPTION* in,
+                                    IDARG_OUT_PARSEMONITORDESCRIPTION* out) {
+    // The virtual display always supplies our own fixed EDID.
+    out->MonitorModeBufferOutputCount = 2;
+    out->PreferredMonitorModeIdx = 0;
+    if (in->MonitorModeBufferInputCount == 0) return STATUS_SUCCESS;
+    if (in->MonitorModeBufferInputCount < 2 || !in->pMonitorModes) return STATUS_BUFFER_TOO_SMALL;
+    in->pMonitorModes[0] = { sizeof(IDDCX_MONITOR_MODE), IDDCX_MONITOR_MODE_ORIGIN_MONITORDESCRIPTOR, MakeSignalInfo(2560, 1600, 60) };
+    in->pMonitorModes[1] = { sizeof(IDDCX_MONITOR_MODE), IDDCX_MONITOR_MODE_ORIGIN_DRIVER, MakeSignalInfo(1920, 1200, 60) };
     return STATUS_SUCCESS;
 }
 
@@ -425,8 +457,8 @@ static NTSTATUS EvtMonitorQueryTargetModes(
     IDARG_OUT_QUERYTARGETMODES* pOutArgs) {
     UNREFERENCED_PARAMETER(monitorObject);
     static const IDDCX_TARGET_MODE kTargetModes[] = {
-        { sizeof(IDDCX_TARGET_MODE), { MakeSignalInfo(2560, 1600, 60) }, 0 },
-        { sizeof(IDDCX_TARGET_MODE), { MakeSignalInfo(1920, 1200, 60) }, 0 }
+        { sizeof(IDDCX_TARGET_MODE), { MakeSignalInfo(2560, 1600, 60, true) }, 0 },
+        { sizeof(IDDCX_TARGET_MODE), { MakeSignalInfo(1920, 1200, 60, true) }, 0 }
     };
     pOutArgs->TargetModeBufferOutputCount = ARRAYSIZE(kTargetModes);
     if (pInArgs->TargetModeBufferInputCount >= ARRAYSIZE(kTargetModes) && pInArgs->pTargetModes) {
@@ -462,10 +494,28 @@ static NTSTATUS EvtDeviceD0Entry(WDFDEVICE device, WDF_POWER_DEVICE_STATE previo
     UNREFERENCED_PARAMETER(previousState);
     auto* devCtx = GetIndirectDeviceContext(device);
 
+    if (devCtx->adapter) return STATUS_SUCCESS;
+    IDDCX_ENDPOINT_VERSION version{};
+    version.Size = sizeof(version);
+    version.MajorVer = 1;
+    IDDCX_ADAPTER_CAPS caps{};
+    caps.Size = sizeof(caps);
+    caps.MaxMonitorsSupported = 1;
+    auto& diag = caps.EndPointDiagnostics;
+    diag.Size = sizeof(diag);
+    diag.TransmissionType = IDDCX_TRANSMISSION_TYPE_OTHER;
+    diag.GammaSupport = IDDCX_FEATURE_IMPLEMENTATION_NONE;
+    diag.pEndPointFriendlyName = L"DeskWing Display";
+    diag.pEndPointModelName = L"DeskWingIdd";
+    diag.pEndPointManufacturerName = L"DeskWing";
+    diag.pHardwareVersion = &version;
+    diag.pFirmwareVersion = &version;
+    WDF_OBJECT_ATTRIBUTES attrs;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, AdapterContext);
     IDARG_IN_ADAPTER_INIT adapterInit{};
     adapterInit.WdfDevice = device;
-    adapterInit.pCaps = nullptr;
-    adapterInit.ObjectAttributes = WDF_NO_OBJECT_ATTRIBUTES;
+    adapterInit.pCaps = &caps;
+    adapterInit.ObjectAttributes = &attrs;
 
     IDARG_OUT_ADAPTER_INIT adapterOut{};
     NTSTATUS status = IddCxAdapterInitAsync(&adapterInit, &adapterOut);
@@ -486,6 +536,8 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT deviceInit) {
     IDD_CX_CLIENT_CONFIG iddConfig{};
     IDD_CX_CLIENT_CONFIG_INIT(&iddConfig);
     iddConfig.EvtIddCxAdapterInitFinished = EvtAdapterInitFinished;
+    iddConfig.EvtIddCxParseMonitorDescription = EvtParseDescription;
+    iddConfig.EvtIddCxAdapterCommitModes = EvtCommitModes;
     iddConfig.EvtIddCxMonitorGetDefaultDescriptionModes = EvtMonitorGetDefaultModes;
     iddConfig.EvtIddCxMonitorQueryTargetModes = EvtMonitorQueryTargetModes;
     iddConfig.EvtIddCxMonitorAssignSwapChain = EvtMonitorAssignSwapChain;
@@ -508,19 +560,22 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT deviceInit) {
     LUID defaultLuid{};
     devCtx->d3dDevice->Init(defaultLuid);
 
-    WdfDeviceCreateDeviceInterface(device, &GUID_DEVINTERFACE_DESKWING_BROKER, nullptr);
+    status = WdfDeviceCreateDeviceInterface(device, &GUID_DEVINTERFACE_DESKWING_BROKER, nullptr);
+    if (!NT_SUCCESS(status)) return status;
 
     WDF_IO_QUEUE_CONFIG queueConfig;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queueConfig, WdfIoQueueDispatchSequential);
     queueConfig.EvtIoDeviceControl = EvtIoDeviceControl;
-    WdfIoQueueCreate(device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, nullptr);
+    status = WdfIoQueueCreate(device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, nullptr);
+    if (!NT_SUCCESS(status)) return status;
 
     WDF_TIMER_CONFIG timerCfg;
     WDF_TIMER_CONFIG_INIT_PERIODIC(&timerCfg, EvtLeaseWatchdogTimer, 1000);
     WDF_OBJECT_ATTRIBUTES timerAttrs;
     WDF_OBJECT_ATTRIBUTES_INIT(&timerAttrs);
     timerAttrs.ParentObject = device;
-    WdfTimerCreate(&timerCfg, &timerAttrs, &devCtx->leaseTimer);
+    status = WdfTimerCreate(&timerCfg, &timerAttrs, &devCtx->leaseTimer);
+    if (!NT_SUCCESS(status)) return status;
     WdfTimerStart(devCtx->leaseTimer, WDF_REL_TIMEOUT_IN_MS(1000));
 
     return IddCxDeviceInitialize(device);

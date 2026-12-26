@@ -17,18 +17,22 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
   </ItemGroup>
 
   <Target Name="CopyDeskWingHost" AfterTargets="Build;Publish">
     <PropertyGroup>
       <_HostExe>$(MSBuildProjectDirectory)\..\..\build\host\Release\deskwing-host.exe</_HostExe>
       <_DriverDir>$(MSBuildProjectDirectory)\..\..\build\driver</_DriverDir>
+      <_WebViewerHtml>$(MSBuildProjectDirectory)\..\..\viewer-web\index.html</_WebViewerHtml>
     </PropertyGroup>
     <ItemGroup>
       <_DriverFiles Include="$(_DriverDir)\DeskWingIdd.dll;$(_DriverDir)\DeskWingIdd.inf;$(_DriverDir)\deskwingidd.cat" Condition="Exists('$(_DriverDir)\DeskWingIdd.inf')" />
     </ItemGroup>
     <Copy SourceFiles="$(_HostExe)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(_HostExe)')" />
     <Copy SourceFiles="$(_HostExe)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="'$(PublishDir)' != '' And Exists('$(_HostExe)')" />
+    <Copy SourceFiles="$(_WebViewerHtml)" DestinationFolder="$(OutDir)viewer-web" SkipUnchangedFiles="true" Condition="Exists('$(_WebViewerHtml)')" />
+    <Copy SourceFiles="$(_WebViewerHtml)" DestinationFolder="$(PublishDir)viewer-web" SkipUnchangedFiles="true" Condition="'$(PublishDir)' != '' And Exists('$(_WebViewerHtml)')" />
     <Copy SourceFiles="@(_DriverFiles)" DestinationFolder="$(OutDir)driver" SkipUnchangedFiles="true" Condition="'@(_DriverFiles)' != ''" />
     <Copy SourceFiles="@(_DriverFiles)" DestinationFolder="$(PublishDir)driver" SkipUnchangedFiles="true" Condition="'$(PublishDir)' != '' And '@(_DriverFiles)' != ''" />
   </Target>

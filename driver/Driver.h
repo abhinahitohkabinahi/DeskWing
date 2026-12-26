@@ -1,12 +1,12 @@
 #pragma once
 
-#include "DriverIoctl.h"
 #ifndef WIN32_NO_STATUS
 #define WIN32_NO_STATUS
 #endif
 #include <windows.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
+#include "DriverIoctl.h"
 #include <wdf.h>
 #include <IddCx.h>
 #include <d3d11_4.h>

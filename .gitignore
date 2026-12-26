@@ -16,6 +16,8 @@ Release/
 *.ilk
 *.obj
 *.log
+!third_party/amyuni/x64/
+!third_party/amyuni/x64/usbmmIdd.dll
 *.tlog
 *.lastbuildstate
 

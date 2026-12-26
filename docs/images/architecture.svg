@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">DeskWing Architecture &amp; Multi-Device Ecosystem</title>
+  <desc id="arch-desc">Windows 11 host captures display, window, or virtual display plus audio, encodes H.264 video, and streams over USB or Wi-Fi TLS to Android phones, tablets, Android TV, and any web browser, with touch and keyboard input flowing back.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141926"/>
+      <stop offset="100%" stop-color="#0D1119"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2458D3"/>
+      <stop offset="100%" stop-color="#41E6CC"/>
+    </linearGradient>
+    <linearGradient id="accentGreen" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#41E6CC"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#41E6CC"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect width="1120" height="420" rx="18" fill="url(#bg)" stroke="#2E384B" stroke-width="1.5"/>
+
+  <!-- Subtle Grid Dots -->
+  <g fill="#2E384B" opacity="0.35">
+    <circle cx="40" cy="40" r="1.5"/><circle cx="80" cy="40" r="1.5"/><circle cx="120" cy="40" r="1.5"/>
+    <circle cx="1000" cy="40" r="1.5"/><circle cx="1040" cy="40" r="1.5"/><circle cx="1080" cy="40" r="1.5"/>
+    <circle cx="40" cy="380" r="1.5"/><circle cx="80" cy="380" r="1.5"/><circle cx="120" cy="380" r="1.5"/>
+    <circle cx="1000" cy="380" r="1.5"/><circle cx="1040" cy="380" r="1.5"/><circle cx="1080" cy="380" r="1.5"/>
+  </g>
+
+  <!-- Header Label -->
+  <g font-family="Segoe UI, Inter, Arial, sans-serif">
+    <text x="48" y="44" font-size="11" font-weight="700" letter-spacing="2.2" fill="#41E6CC">HOW IT WORKS</text>
+    <text x="48" y="68" font-size="20" font-weight="700" fill="#F5F7FB">End-to-end streaming pipeline</text>
+  </g>
+
+  <!-- Column 1: Sources (Left) -->
+  <g font-family="Segoe UI, Inter, Arial, sans-serif">
+    <!-- Source Card 1 -->
+    <rect x="48" y="106" width="212" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="64" y="124" width="32" height="32" rx="8" fill="#232B3A" stroke="#2458D3" stroke-width="1"/>
+    <rect x="71" y="132" width="18" height="12" rx="2" fill="none" stroke="#41E6CC" stroke-width="1.8"/>
+    <path d="M77 148h6" stroke="#41E6CC" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="108" y="135" font-size="13.5" font-weight="600" fill="#F5F7FB">Desktop &amp; Window</text>
+    <text x="108" y="153" font-size="11.5" fill="#B4C0D2">DXGI capture · zero driver</text>
+
+    <!-- Source Card 2 -->
+    <rect x="48" y="188" width="212" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="64" y="206" width="32" height="32" rx="8" fill="#232B3A" stroke="#2458D3" stroke-width="1"/>
+    <rect x="71" y="214" width="11" height="12" rx="2" fill="none" stroke="#7AA2FF" stroke-width="1.8"/>
+    <rect x="83" y="218" width="7" height="10" rx="1.5" fill="none" stroke="#41E6CC" stroke-width="1.8"/>
+    <text x="108" y="217" font-size="13.5" font-weight="600" fill="#F5F7FB">Virtual Display</text>
+    <text x="108" y="235" font-size="11.5" fill="#B4C0D2">Optional Amyuni driver</text>
+
+    <!-- Source Card 3 -->
+    <rect x="48" y="270" width="212" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="64" y="288" width="32" height="32" rx="8" fill="#232B3A" stroke="#2458D3" stroke-width="1"/>
+    <path d="M74 300h4l5-4v16l-5-4h-4z" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M86 300a5 5 0 0 1 0 8" fill="none" stroke="#22C55E" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="108" y="299" font-size="13.5" font-weight="600" fill="#F5F7FB">System Audio</text>
+    <text x="108" y="317" font-size="11.5" fill="#B4C0D2">Live WASAPI loopback</text>
+  </g>
+
+  <!-- Connector Lines: Sources -> Host -->
+  <g fill="none" stroke="#4A5D85" stroke-width="1.8" marker-end="url(#arrowBlue)">
+    <path d="M260 140 C 308 140, 308 190, 354 190"/>
+    <path d="M260 222 L 354 222"/>
+    <path d="M260 304 C 308 304, 308 254, 354 254"/>
+  </g>
+
+  <!-- Column 2: Windows 11 Host (Center) -->
+  <g font-family="Segoe UI, Inter, Arial, sans-serif">
+    <rect x="360" y="106" width="256" height="232" rx="16" fill="#182033" stroke="#2458D3" stroke-width="2"/>
+    <rect x="360" y="106" width="256" height="38" rx="16" fill="#2458D3" opacity="0.18"/>
+    <circle cx="382" cy="125" r="5" fill="#22C55E"/>
+    <text x="396" y="130" font-size="12" font-weight="700" letter-spacing="1.2" fill="#F5F7FB">WINDOWS 11 HOST</text>
+
+    <!-- Inside Host Modules -->
+    <rect x="380" y="158" width="216" height="44" rx="9" fill="#10141C" stroke="#2E384B" stroke-width="1"/>
+    <text x="396" y="177" font-size="12.5" font-weight="600" fill="#F5F7FB">WinUI 3 Control App</text>
+    <text x="396" y="193" font-size="11" fill="#B4C0D2">Named pipe · tray · hotspot</text>
+
+    <rect x="380" y="212" width="216" height="44" rx="9" fill="#10141C" stroke="#2E384B" stroke-width="1"/>
+    <text x="396" y="231" font-size="12.5" font-weight="600" fill="#F5F7FB">C++ H.264 Engine</text>
+    <text x="396" y="247" font-size="11" fill="#B4C0D2">Hardware encode · LAN discovery</text>
+
+    <rect x="380" y="266" width="216" height="54" rx="9" fill="#10141C" stroke="#2E384B" stroke-width="1"/>
+    <text x="396" y="286" font-size="12.5" font-weight="600" fill="#F5F7FB">Transport &amp; Input</text>
+    <text x="396" y="303" font-size="11" fill="#41E6CC">Wi-Fi TLS  ·  USB ADB  ·  HTTP :28261</text>
+  </g>
+
+  <!-- Connector Lines: Host -> Clients (Video/Audio) -->
+  <g fill="none" stroke="url(#accentBlue)" stroke-width="2.4" marker-end="url(#arrowBlue)">
+    <path d="M616 184 C 690 184, 710 140, 782 140"/>
+    <path d="M616 218 C 690 218, 710 222, 782 222"/>
+    <path d="M616 250 C 690 250, 710 304, 782 304"/>
+  </g>
+
+  <!-- Return Connector Line: Clients -> Host (Touch/Keyboard) -->
+  <path d="M782 326 C 700 356, 650 356, 560 342" fill="none" stroke="url(#accentGreen)" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrowGreen)"/>
+
+  <!-- Stream Labels -->
+  <g font-family="Segoe UI, Inter, Arial, sans-serif" text-anchor="middle">
+    <rect x="646" y="128" width="110" height="22" rx="11" fill="#10141C" stroke="#2458D3" stroke-width="1"/>
+    <text x="701" y="143" font-size="10.5" font-weight="600" fill="#41E6CC">H.264 + Audio</text>
+
+    <rect x="640" y="343" width="124" height="22" rx="11" fill="#10141C" stroke="#22C55E" stroke-width="1"/>
+    <text x="702" y="358" font-size="10.5" font-weight="600" fill="#22C55E">Touch · Trackpad · Keys</text>
+  </g>
+
+  <!-- Column 3: Second-Screen Viewers (Right) -->
+  <g font-family="Segoe UI, Inter, Arial, sans-serif">
+    <!-- Viewer 1: Android Phone & Tablet -->
+    <rect x="788" y="106" width="284" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="804" y="124" width="32" height="32" rx="8" fill="#232B3A" stroke="#41E6CC" stroke-width="1"/>
+    <rect x="812" y="130" width="16" height="20" rx="3" fill="none" stroke="#41E6CC" stroke-width="1.8"/>
+    <circle cx="820" cy="146" r="1.2" fill="#41E6CC"/>
+    <text x="848" y="135" font-size="13.5" font-weight="600" fill="#F5F7FB">Android Phone &amp; Tablet</text>
+    <text x="848" y="153" font-size="11.5" fill="#B4C0D2">Native APK · MediaCodec · USB / Wi-Fi</text>
+
+    <!-- Viewer 2: Android TV / Fire TV -->
+    <rect x="788" y="188" width="284" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="804" y="206" width="32" height="32" rx="8" fill="#232B3A" stroke="#41E6CC" stroke-width="1"/>
+    <rect x="810" y="214" width="20" height="13" rx="2" fill="none" stroke="#7AA2FF" stroke-width="1.8"/>
+    <path d="M816 231h8" stroke="#7AA2FF" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="848" y="217" font-size="13.5" font-weight="600" fill="#F5F7FB">Android TV / Fire TV</text>
+    <text x="848" y="235" font-size="11.5" fill="#B4C0D2">Same APK · Leanback TV launcher</text>
+
+    <!-- Viewer 3: Web Viewer -->
+    <rect x="788" y="270" width="284" height="68" rx="12" fill="#1A202B" stroke="#2E384B" stroke-width="1.5"/>
+    <rect x="804" y="288" width="32" height="32" rx="8" fill="#232B3A" stroke="#22C55E" stroke-width="1"/>
+    <circle cx="820" cy="304" r="9" fill="none" stroke="#22C55E" stroke-width="1.7"/>
+    <ellipse cx="820" cy="304" rx="4.2" ry="9" fill="none" stroke="#22C55E" stroke-width="1.3"/>
+    <line x1="811" y1="304" x2="829" y2="304" stroke="#22C55E" stroke-width="1.3"/>
+    <text x="848" y="299" font-size="13.5" font-weight="600" fill="#F5F7FB">Any Modern Browser</text>
+    <text x="848" y="317" font-size="11.5" fill="#B4C0D2">Linux · Chromebook · Pi · Smart TV</text>
+  </g>
+
+  <!-- Footer bar -->
+  <text x="560" y="394" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" fill="#6D7A92">
+    Ink &amp; Pearl Architecture  ·  No cloud relay  ·  Direct LAN or USB streaming
+  </text>
+</svg>

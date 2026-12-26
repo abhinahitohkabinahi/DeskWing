@@ -46,7 +46,7 @@ object LanDiscovery {
                                     name = "$name (LAN TLS)",
                                     ip = ip,
                                     port = port,
-                                    transportLabel = "LAN Wi-Fi mTLS",
+                                    transportLabel = "LAN Wi-Fi TLS",
                                     isTls = true,
                                     fingerprintPrefix = fpPrefix
                                 )

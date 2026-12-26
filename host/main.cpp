@@ -1,6 +1,7 @@
 #include "h264_encoder.hpp"
 #include "dxgi_capture.hpp"
 #include "driver_broker.hpp"
+#include "amyuni_display.hpp"
 #include "input_injector.hpp"
 #include "named_pipe_server.hpp"
 #include "trust_store.hpp"
@@ -9,6 +10,7 @@
 #include "tls_transport.hpp"
 #include "lan_discovery.hpp"
 #include "audio_capture.hpp"
+#include "web_viewer_server.hpp"
 #include "usb_aoa.hpp"
 #include "window_capture.hpp"
 #include "display_topology.hpp"
@@ -271,6 +273,9 @@ struct ActiveConnectionControl {
 
 int main(int argc, char** argv) {
     uint16_t port = 28260;
+    uint16_t webPort = 0; // 0 = auto (port + 1); pass --no-web to disable
+    bool webDisabled = false;
+    std::string webToken;
     uint32_t width = 2560;
     uint32_t height = 1600;
     uint32_t fps = 60;
@@ -289,6 +294,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--port" && i + 1 < argc) port = static_cast<uint16_t>(std::stoi(argv[++i]));
+        else if (arg == "--web-port" && i + 1 < argc) webPort = static_cast<uint16_t>(std::stoi(argv[++i]));
+        else if (arg == "--web-token" && i + 1 < argc) webToken = argv[++i];
+        else if (arg == "--no-web") webDisabled = true;
         else if (arg == "--width" && i + 1 < argc) width = static_cast<uint32_t>(std::stoi(argv[++i]));
         else if (arg == "--height" && i + 1 < argc) height = static_cast<uint32_t>(std::stoi(argv[++i]));
         else if (arg == "--fps" && i + 1 < argc) fps = static_cast<uint32_t>(std::stoi(argv[++i]));
@@ -366,6 +374,7 @@ int main(int argc, char** argv) {
     }
 
     auto drvHealth = tabdisplay::host::CheckDeskWingIddHealth();
+    const bool useAmyuni = shareMode == ShareMode::Extend && drvHealth.amyuni;
     status.extendAvailable = drvHealth.active;
     status.extendBlocker = drvHealth.message;
 
@@ -555,7 +564,7 @@ int main(int argc, char** argv) {
         status.displayId = "Demo (View-Only)";
     } else {
         std::lock_guard<std::mutex> lk(statusMtx);
-        status.displayId = "DeskWingIdd";
+        status.displayId = useAmyuni ? "Amyuni USBMMIDD" : "DeskWingIdd";
     }
 
     SOCKET listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -599,9 +608,37 @@ int main(int argc, char** argv) {
         lanBeacon.Start(comp, hostFingerprint.substr(0, 16), port);
     }
 
+    std::atomic<bool> webKeyframeRequested{ false };
+    std::mutex webInputMtx;
+    std::function<void(const InputEventPayload&)> webOnInput;
+    std::function<void(const KeyEventPayload&)> webOnKey;
+
+    tabdisplay::host::WebViewerServer webServer;
+    if (!webDisabled) {
+        uint16_t effectiveWebPort = (webPort > 0) ? webPort : static_cast<uint16_t>(port + 1);
+        tabdisplay::host::WebViewerCallbacks wcb{};
+        wcb.onIdrRequest = [&]() { webKeyframeRequested.store(true); };
+        wcb.onInputEvent = [&](const InputEventPayload& ev) {
+            std::lock_guard<std::mutex> lk(webInputMtx);
+            if (webOnInput) webOnInput(ev);
+        };
+        wcb.onKeyEvent = [&](const KeyEventPayload& kev) {
+            std::lock_guard<std::mutex> lk(webInputMtx);
+            if (webOnKey) webOnKey(kev);
+        };
+        if (webServer.Start(effectiveWebPort, lanRequested, localIdCtx.Cert(), webToken, std::move(wcb))) {
+            std::string scheme = localIdCtx.Cert() ? "https://" : "http://";
+            std::string hostLabel = lanRequested ? "<your-pc-ip>:" : "127.0.0.1:";
+            std::string suffix = webToken.empty() ? "/" : ("/s/" + webToken);
+            std::cout << "[Host] Web viewer ready at " << scheme << hostLabel
+                      << effectiveWebPort << suffix
+                      << (localIdCtx.Cert() ? " (HTTPS/WSS)" : " (HTTP/WS)") << std::endl;
+        }
+    }
+
     std::cout << "[Host] Listening on " << (lanRequested ? "0.0.0.0:" : "127.0.0.1:") << port
               << " mode=" << ToString(shareMode)
-              << (lanRequested ? " (LAN mTLS)" : " (USB ADB)")
+              << (lanRequested ? " (LAN TLS)" : " (USB ADB)")
               << (isViewOnlyDemo ? " (view-only demo)" : " (PC approval required)") << std::endl;
     emitStatus(SessionState::Discovering);
 
@@ -610,7 +647,219 @@ int main(int argc, char** argv) {
         FD_ZERO(&rfds);
         FD_SET(listenSock, &rfds);
         timeval tv{ 0, 200000 };
-        if (select(0, &rfds, nullptr, nullptr, &tv) <= 0) continue;
+        int selRet = select(0, &rfds, nullptr, nullptr, &tv);
+        if (selRet < 0) continue;
+        if (selRet == 0) {
+            // Standalone browser viewer session (no Android TCP client connected yet)
+            if (webServer.IsRunning() && webServer.ClientCount() > 0) {
+                tabdisplay::host::AmyuniDisplay webDisplay;
+                if (useAmyuni) {
+                    if (!webDisplay.Start(width, height)) {
+                        {
+                            std::lock_guard<std::mutex> lk(statusMtx);
+                            status.errorCode = "EXTEND_UNAVAILABLE";
+                            status.errorMessage = "Windows could not activate an independent display. Close other virtual display sessions and retry.";
+                        }
+                        emitStatus(SessionState::Failed);
+                        break;
+                    }
+                    selectedMonitor.hmonitor = webDisplay.monitor;
+                    selectedMonitor.bounds = webDisplay.bounds;
+                }
+                uint32_t wWidth = useAmyuni ? webDisplay.bounds.width : width;
+                uint32_t wHeight = useAmyuni ? webDisplay.bounds.height : height;
+                D3D_FEATURE_LEVEL wLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+                ComPtr<ID3D11Device> wDev;
+                ComPtr<ID3D11DeviceContext> wCtx;
+                ComPtr<IDXGIAdapter1> wAdapter;
+                if ((shareMode == ShareMode::ShareMonitor || useAmyuni) && selectedMonitor.hmonitor) {
+                    tabdisplay::host::DxgiCapture::FindAdapterForMonitor(selectedMonitor.hmonitor, wAdapter);
+                }
+                bool wOk = SUCCEEDED(D3D11CreateDevice(
+                    wAdapter.Get(),
+                    wAdapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                    nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, wLevels, ARRAYSIZE(wLevels),
+                    D3D11_SDK_VERSION, &wDev, nullptr, &wCtx));
+                if (!wOk && wAdapter) {
+                    wOk = SUCCEEDED(D3D11CreateDevice(
+                        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT, wLevels, ARRAYSIZE(wLevels),
+                        D3D11_SDK_VERSION, &wDev, nullptr, &wCtx));
+                }
+
+                tabdisplay::host::DriverBroker wBroker;
+                tabdisplay::host::DxgiCapture wDxgi;
+                tabdisplay::host::WindowOrMonitorCapture wWinCap;
+                tabdisplay::host::InputInjector wInjector;
+                bool wUseBroker = false, wUseDxgi = false, wUseWin = false;
+                bool wBoundsOk = false;
+                std::atomic<bool> wLeaseLost{ false };
+
+                if (wOk && shareMode == ShareMode::Extend && !useAmyuni) {
+                    if (wBroker.Open() && wBroker.CreateMonitor(0xD35C0001u, wWidth, wHeight, fps)) {
+                        wUseBroker = true;
+                        wBroker.StartLeaseThread([&]() { wLeaseLost.store(true); });
+                        auto b = tabdisplay::host::WaitForDeskWingMonitorBounds(4000);
+                        if (b.has_value()) {
+                            wWidth = static_cast<uint32_t>(std::max(2, b->width & ~1));
+                            wHeight = static_cast<uint32_t>(std::max(2, b->height & ~1));
+                            wInjector.SetMonitorBounds(*b);
+                            wBoundsOk = true;
+                        } else {
+                            wOk = false;
+                        }
+                    } else {
+                        wOk = false;
+                    }
+                } else if (wOk && (shareMode == ShareMode::ShareMonitor || useAmyuni)) {
+                    wUseDxgi = wDxgi.InitByHmonitor(wDev.Get(), wCtx.Get(), selectedMonitor.hmonitor, selectedMonitor.bounds);
+                    if (!wUseDxgi) {
+                        wUseWin = wWinCap.InitMonitor(wDev.Get(), wCtx.Get(), selectedMonitor.bounds);
+                    }
+                    if (!wUseDxgi && !wUseWin) wOk = false;
+                    else { wInjector.SetMonitorBounds(selectedMonitor.bounds); wBoundsOk = true; }
+                } else if (wOk && shareMode == ShareMode::ShareWindow) {
+                    if (wWinCap.InitWindow(wDev.Get(), wCtx.Get(), selectedHwnd)) {
+                        auto b = wWinCap.Bounds();
+                        wWidth = static_cast<uint32_t>(std::max(2, b.width & ~1));
+                        wHeight = static_cast<uint32_t>(std::max(2, b.height & ~1));
+                        wInjector.SetMonitorBounds(b);
+                        wBoundsOk = true;
+                        wUseWin = true;
+                    } else {
+                        wOk = false;
+                    }
+                }
+
+                ComPtr<ID3D11Texture2D> wTex;
+                tabdisplay::host::H264Encoder wEnc;
+                if (wOk) {
+                    D3D11_TEXTURE2D_DESC td{};
+                    td.Width = wWidth; td.Height = wHeight;
+                    td.MipLevels = 1; td.ArraySize = 1;
+                    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                    td.SampleDesc.Count = 1;
+                    td.Usage = D3D11_USAGE_DEFAULT;
+                    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                    if (FAILED(wDev->CreateTexture2D(&td, nullptr, &wTex))) wOk = false;
+                }
+                if (wOk && !wEnc.Init(wDev.Get(), wCtx.Get(), wWidth, wHeight, fps, bitrate)) {
+                    wOk = false;
+                }
+
+                if (wOk) {
+                    std::cout << "[WebViewer] Starting standalone browser session ("
+                              << wWidth << "x" << wHeight << "@" << fps << ")" << std::endl;
+                    {
+                        std::lock_guard<std::mutex> lk(statusMtx);
+                        status.peerName = "Web Viewer";
+                        status.encoder = wEnc.EncoderName();
+                        status.activeMode = std::to_string(wWidth) + "x" + std::to_string(wHeight) + "@" + std::to_string(fps);
+                        status.errorCode.clear();
+                        status.errorMessage.clear();
+                    }
+                    emitStatus(SessionState::Streaming);
+
+                    if (wBoundsOk && cliAllowControl && !cliForceViewOnly) {
+                        std::lock_guard<std::mutex> lk(webInputMtx);
+                        webOnInput = [&](const InputEventPayload& ev) { wInjector.Inject(ev); };
+                        webOnKey = [&](const KeyEventPayload& kev) { wInjector.InjectKey(kev); };
+                    }
+
+                    uint32_t wSeq = 1;
+                    uint32_t wGen = 1;
+                    ModeSetPayload wm{ static_cast<uint16_t>(wWidth), static_cast<uint16_t>(wHeight), static_cast<uint16_t>(fps), 1 };
+                    auto wmBytes = EncodeModeSet(wm);
+                    std::vector<uint8_t> wmVec(wmBytes.begin(), wmBytes.end());
+                    webServer.UpdateStreamMeta(wmVec, wEnc.AvcConfigAnnexB(), wGen);
+                    webServer.BroadcastPacket(MessageType::ModeSet, wSeq++, wGen, NowUs(),
+                                              wmVec.data(), static_cast<uint32_t>(wmVec.size()));
+                    if (!wEnc.AvcConfigAnnexB().empty()) {
+                        const auto& cfg = wEnc.AvcConfigAnnexB();
+                        webServer.BroadcastPacket(MessageType::AvcConfig, wSeq++, wGen, NowUs(),
+                                                  cfg.data(), static_cast<uint32_t>(cfg.size()));
+                    }
+                    wEnc.RequestKeyFrame();
+
+                    std::vector<uint8_t> wBgra;
+                    if (isViewOnlyDemo) wBgra.resize(static_cast<size_t>(wWidth) * wHeight * 4);
+                    uint64_t wFrameIdx = 0;
+                    uint64_t wLastBrokerFrame = 0;
+                    auto wNextTick = std::chrono::steady_clock::now();
+                    const auto wPeriod = std::chrono::microseconds(1000000 / fps);
+
+                    while (!stopRequested.load() && !wLeaseLost.load() && webServer.ClientCount() > 0) {
+                        // Yield immediately if a native Android TCP client connects
+                        fd_set checkFds;
+                        FD_ZERO(&checkFds);
+                        FD_SET(listenSock, &checkFds);
+                        timeval ztv{ 0, 0 };
+                        if (select(0, &checkFds, nullptr, nullptr, &ztv) > 0) {
+                            std::cout << "[WebViewer] Native client incoming; handing off session" << std::endl;
+                            break;
+                        }
+                        if (!isViewOnlyDemo && IsDesktopLockedOrSecure()) break;
+                        if (useAmyuni && !webDisplay.Current()) break;
+                        if (webKeyframeRequested.exchange(false)) wEnc.RequestKeyFrame();
+
+                        bool got = false;
+                        if (wUseBroker) {
+                            got = wBroker.AcquireFrame(wDev.Get(), wCtx.Get(), wTex, wLastBrokerFrame);
+                        } else if (wUseDxgi) {
+                            auto st = wDxgi.AcquireFrameEx(wTex, 4);
+                            if (st == tabdisplay::host::DxgiAcquireStatus::AccessLost) break;
+                            got = (st == tabdisplay::host::DxgiAcquireStatus::NewFrame) ||
+                                  (st == tabdisplay::host::DxgiAcquireStatus::Timeout && wDxgi.HasFirstFrame());
+                        } else if (wUseWin) {
+                            uint32_t cw = 0, ch = 0;
+                            got = wWinCap.AcquireFrame(wTex, cw, ch);
+                            if (!got && shareMode == ShareMode::ShareWindow && (!IsWindow(selectedHwnd) || IsIconic(selectedHwnd))) {
+                                break;
+                            }
+                        } else {
+                            RenderAnimatedPattern(wBgra, wWidth, wHeight, wFrameIdx);
+                            wCtx->UpdateSubresource(wTex.Get(), 0, nullptr, wBgra.data(), wWidth * 4, 0);
+                            got = true;
+                        }
+
+                        if (useAmyuni && !webDisplay.Current()) break;
+                        if (got) {
+                            tabdisplay::host::EncodedAccessUnit au;
+                            uint64_t ts100ns = wFrameIdx * (10000000ULL / fps);
+                            if (wEnc.EncodeBgraTexture(wTex.Get(), ts100ns, au)) {
+                                std::vector<uint8_t> fp(1 + au.annexB.size());
+                                fp[0] = au.isIdr ? static_cast<uint8_t>(VideoFlags::Idr) : 0;
+                                std::memcpy(fp.data() + 1, au.annexB.data(), au.annexB.size());
+                                uint64_t ptsUs = (wFrameIdx + 1) * (1000000ULL / fps);
+                                webServer.BroadcastPacket(MessageType::VideoFrame, wSeq++, wGen, ptsUs,
+                                                          fp.data(), static_cast<uint32_t>(fp.size()));
+                            }
+                        }
+                        ++wFrameIdx;
+                        auto nowAfter = std::chrono::steady_clock::now();
+                        wNextTick += wPeriod;
+                        if (wNextTick < nowAfter) wNextTick = nowAfter;
+                        else std::this_thread::sleep_until(wNextTick);
+                    }
+
+                    {
+                        std::lock_guard<std::mutex> lk(webInputMtx);
+                        webOnInput = nullptr;
+                        webOnKey = nullptr;
+                    }
+                    wInjector.ReleaseAll();
+                    webServer.BroadcastPacket(MessageType::ScreenBlank, wSeq++, wGen, NowUs(), nullptr, 0);
+                    wEnc.Shutdown();
+                    wBroker.DestroyMonitor();
+                    wBroker.Close();
+                    wDxgi.Shutdown();
+                    wWinCap.Shutdown();
+                    emitStatus(SessionState::Discovering);
+                    std::cout << "[WebViewer] Standalone browser session ended" << std::endl;
+                }
+            }
+            continue;
+        }
 
         sockaddr_in peerAddr{};
         int peerLen = sizeof(peerAddr);
@@ -676,6 +925,19 @@ int main(int argc, char** argv) {
             h.sequence = seqNum;
             h.modeGen = mGen;
             h.timestampUs = tsUs;
+
+            if (webServer.IsRunning()) {
+                if (type == MessageType::ModeSet && payload && payloadLen > 0) {
+                    webServer.UpdateStreamMeta(std::vector<uint8_t>(payload, payload + payloadLen), {}, mGen);
+                    webServer.BroadcastPacket(type, seqNum, mGen, tsUs, payload, payloadLen);
+                } else if (type == MessageType::AvcConfig && payload && payloadLen > 0) {
+                    webServer.UpdateStreamMeta({}, std::vector<uint8_t>(payload, payload + payloadLen), mGen);
+                    webServer.BroadcastPacket(type, seqNum, mGen, tsUs, payload, payloadLen);
+                } else if (type == MessageType::VideoFrame || type == MessageType::ScreenBlank) {
+                    webServer.BroadcastPacket(type, seqNum, mGen, tsUs, payload, payloadLen);
+                }
+            }
+
             auto hdrBytes = EncodeHeader(h);
             std::lock_guard<std::mutex> lock(sendMtx);
             if (tlsStream) {
@@ -948,11 +1210,19 @@ int main(int argc, char** argv) {
         // Authorization succeeded -> NOW initialize D3D11, virtual monitor / capture, and encoder
         emitStatus(SessionState::PreparingDisplay);
 
+        tabdisplay::host::AmyuniDisplay nativeDisplay;
+        const bool displayReady = !useAmyuni || nativeDisplay.Start(width, height);
+        if (useAmyuni && displayReady) {
+            selectedMonitor.hmonitor = nativeDisplay.monitor;
+            selectedMonitor.bounds = nativeDisplay.bounds;
+            width = nativeDisplay.bounds.width;
+            height = nativeDisplay.bounds.height;
+        }
         D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
         ComPtr<ID3D11Device> d3dDev;
         ComPtr<ID3D11DeviceContext> d3dCtx;
         ComPtr<IDXGIAdapter1> targetAdapter;
-        if (shareMode == ShareMode::ShareMonitor && selectedMonitor.hmonitor) {
+        if ((shareMode == ShareMode::ShareMonitor || useAmyuni) && selectedMonitor.hmonitor) {
             tabdisplay::host::DxgiCapture::FindAdapterForMonitor(selectedMonitor.hmonitor, targetAdapter);
         }
         bool initOk = SUCCEEDED(D3D11CreateDevice(
@@ -981,7 +1251,12 @@ int main(int argc, char** argv) {
         bool useWinOrMon = false;
         std::atomic<bool> leaseLost{ false };
 
-        if (initOk && shareMode == ShareMode::Extend) {
+        if (!displayReady) {
+            initOk = false;
+            std::lock_guard<std::mutex> lk(statusMtx);
+            status.errorCode = "EXTEND_UNAVAILABLE";
+            status.errorMessage = "Windows could not activate an independent display. Close other virtual display sessions and retry.";
+        } else if (initOk && shareMode == ShareMode::Extend && !useAmyuni) {
             if (!broker.Open() || !broker.CreateMonitor(0xD35C0001u, width, height, fps)) {
                 initOk = false;
                 std::lock_guard<std::mutex> lk(statusMtx);
@@ -1008,7 +1283,7 @@ int main(int argc, char** argv) {
                     boundsResolved.store(true);
                 }
             }
-        } else if (initOk && shareMode == ShareMode::ShareMonitor) {
+        } else if (initOk && (shareMode == ShareMode::ShareMonitor || useAmyuni)) {
             MONITORINFOEXW mi{};
             mi.cbSize = sizeof(mi);
             bool monValid = GetMonitorInfoW(selectedMonitor.hmonitor, &mi) != FALSE &&
@@ -1103,6 +1378,21 @@ int main(int argc, char** argv) {
 
         captureActive.store(true);
         {
+            std::lock_guard<std::mutex> lk(webInputMtx);
+            webOnInput = [&](const InputEventPayload& ev) {
+                if (captureActive.load() && boundsResolved.load() &&
+                    (connCtrl.liveControlAllowed.load() || cliAllowControl) && !cliForceViewOnly) {
+                    injector.Inject(ev);
+                }
+            };
+            webOnKey = [&](const KeyEventPayload& kev) {
+                if (captureActive.load() &&
+                    (connCtrl.liveControlAllowed.load() || cliAllowControl) && !cliForceViewOnly) {
+                    injector.InjectKey(kev);
+                }
+            };
+        }
+        {
             std::lock_guard<std::mutex> lk(statusMtx);
             status.encoder = encoder.EncoderName();
             status.activeMode = std::to_string(width) + "x" + std::to_string(height) + "@" + std::to_string(fps);
@@ -1176,7 +1466,7 @@ int main(int argc, char** argv) {
                 break;
             }
 
-            if (keyframeRequested.exchange(false)) {
+            if (keyframeRequested.exchange(false) || webKeyframeRequested.exchange(false)) {
                 encoder.RequestKeyFrame();
             }
 
@@ -1214,6 +1504,7 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (useAmyuni && !nativeDisplay.Current()) break;
             auto capT0 = std::chrono::steady_clock::now();
             bool hasFrame = false;
             if (useDriverBroker) {
@@ -1277,6 +1568,7 @@ int main(int argc, char** argv) {
             totalCapGenUs += static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::microseconds>(capT1 - capT0).count());
 
+            if (useAmyuni && !nativeDisplay.Current()) break;
             if (hasFrame) {
                 {
                     std::lock_guard<std::mutex> lk(statusMtx);
@@ -1351,6 +1643,11 @@ int main(int argc, char** argv) {
         }
 
         captureActive.store(false);
+        {
+            std::lock_guard<std::mutex> lk(webInputMtx);
+            webOnInput = nullptr;
+            webOnKey = nullptr;
+        }
         audioCap.Stop();
         injector.ReleaseAll();
         sendPacket(MessageType::ScreenBlank, seq++, curModeGen.load(), NowUs(), nullptr, 0);
@@ -1387,6 +1684,7 @@ int main(int argc, char** argv) {
         emitStatus(SessionState::Discovering);
     }
 
+    webServer.Stop();
     lanBeacon.Stop();
     closesocket(listenSock);
     {

@@ -1,4 +1,5 @@
 #include "display_topology.hpp"
+#include "amyuni_device.hpp"
 #include "driver_broker.hpp"
 #include <windows.h>
 #include <vector>
@@ -7,11 +8,16 @@ namespace tabdisplay::host {
 
 DriverHealth CheckDeskWingIddHealth() {
     DriverHealth h{};
+    if (deskwing::amyuni::Available()) {
+        h.active = h.installed = h.amyuni = true;
+        h.message = "Amyuni USB Mobile Monitor is ready for Extend.";
+        return h;
+    }
     std::wstring devPath = DriverBroker::FindBrokerDevicePath();
     if (devPath.empty()) {
         h.installed = false;
         h.active = false;
-        h.message = "DeskWingIdd broker device interface is not active. Install the signed DeskWingIdd driver in a test VM, or use Share Monitor / Share Window.";
+        h.message = "Run DeskWing setup and choose the optional Extend Display driver.";
         return h;
     }
 

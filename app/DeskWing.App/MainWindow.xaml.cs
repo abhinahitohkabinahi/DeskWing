@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using QRCoder;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -17,7 +19,9 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace DeskWing.App;
@@ -42,7 +46,7 @@ public sealed partial class MainWindow : Window
     private string _selectedMode = "share-monitor";
     private string _currentNav = "devices";
     private string _currentSettingsTab = "general";
-    private string _detectedDeviceName = "Android Tablet";
+    private string _detectedDeviceName = "Android device";
     private string? _activeAdbSerial;
     private bool _ownedAdbReverse;
     private bool _isClosing;
@@ -50,6 +54,8 @@ public sealed partial class MainWindow : Window
     private bool _suppressUiEvents;
     private bool _sizedOnce;
     private bool _sessionActive;
+    private bool _stoppingForModeChange;
+    private bool _closingHost;
     private bool _sessionControlApproved;
     private bool _lastControlRequested;
     private long _pendingApprovalSessionId;
@@ -124,6 +130,17 @@ public sealed partial class MainWindow : Window
         };
         ResizeForDpi();
 
+        AppWindow.Closing += async (_, args) =>
+        {
+            if (!_sessionActive) return;
+            args.Cancel = true;
+            if (_closingHost) return;
+            _closingHost = true;
+            _isClosing = true;
+            await StopSessionGracefullyAsync();
+            Close();
+        };
+
         Closed += (_, _) =>
         {
             _isClosing = true;
@@ -137,7 +154,7 @@ public sealed partial class MainWindow : Window
 
         AppendLog($"DeskWing initialized · Host: {(File.Exists(HostIpcClient.FindHostExecutable()) ? "ready" : "missing")}");
         _ = _ipc.ConnectLoopAsync(OnHostSnapshot, _appCts.Token);
-        _ = RefreshAllAsync();
+        _ = InitializeLiveQrAndHotspotAsync();
     }
 
     private void ApplySavedSettings()
@@ -397,6 +414,7 @@ public sealed partial class MainWindow : Window
         ConnWifiCard.BorderThickness = new Thickness(!usb ? 1.25 : 1);
 
         HeroLinkBadgeText.Text = usb ? "USB" : "Wi-Fi";
+        WebQrConnectCard.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateModeVisuals()
@@ -433,6 +451,7 @@ public sealed partial class MainWindow : Window
         // Dynamic Primary CTA
         if (!_sessionActive)
         {
+            PrimaryConnectBtn.IsEnabled = !extendBlocked;
             PrimaryConnectBtn.Content = _selectedMode switch
             {
                 "extend" => "Extend Display",
@@ -470,7 +489,7 @@ public sealed partial class MainWindow : Window
         {
             SetFriendlyStatus("Searching for devices", isSearching: true);
             RefreshAdbDeviceList();
-            await QueryFriendlyAdbDeviceNameAsync();
+
 
             var (sources, diag) = await HostIpcClient.QuerySourcesDetailedAsync();
             if (_isClosing) return;
@@ -498,9 +517,7 @@ public sealed partial class MainWindow : Window
 
                 UsbRecommendedPill.Visibility = _sources.UsbPresent ? Visibility.Visible : Visibility.Collapsed;
 
-                AdvDriverStatusText.Text = _sources.ExtendAvailable
-                    ? "DeskWingIdd virtual display driver is active and ready."
-                    : $"DeskWingIdd driver is inactive: {_sources.ExtendBlocker}";
+                AdvDriverStatusText.Text = _sources.ExtendBlocker;
 
                 try { PopulateMonitorPreviews(); } catch (Exception ex) { AppendLog($"Monitor preview error: {ex.Message}"); }
                 try { PopulateAppWindows(); } catch (Exception ex) { AppendLog($"App list error: {ex.Message}"); }
@@ -529,70 +546,6 @@ public sealed partial class MainWindow : Window
                 SetFriendlyStatus("Ready to connect");
             });
         }
-    }
-
-    private async Task QueryFriendlyAdbDeviceNameAsync()
-    {
-        string serial = AdbSerialBox?.Text?.Trim() ?? "";
-        await Task.Run(() =>
-        {
-            string adb = FindAdbPath();
-            if (!File.Exists(adb)) return;
-
-            var (_, listOut) = RunAdbArgs(adb, "devices", "-l");
-            string? detectedModel = null;
-
-            foreach (var raw in listOut.Split('\n'))
-            {
-                var line = raw.Trim();
-                if (string.IsNullOrEmpty(line) || line.StartsWith("List of")) continue;
-                var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 2 || parts[1] != "device") continue;
-                if (string.IsNullOrEmpty(serial)) serial = parts[0];
-                foreach (var part in parts)
-                {
-                    if (part.StartsWith("model:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        detectedModel = part[6..].Replace('_', ' ');
-                        break;
-                    }
-                }
-                if (parts[0] == serial) break;
-            }
-
-            if (string.IsNullOrEmpty(serial) || !SafeSerialRegex.IsMatch(serial)) return;
-
-            var (c1, market) = RunAdbArgs(adb, "-s", serial, "shell", "getprop", "ro.product.marketname");
-            var (c2, devName) = RunAdbArgs(adb, "-s", serial, "shell", "settings", "get", "global", "device_name");
-
-            string friendly = "Android Tablet";
-            if (c2 == 0 && !string.IsNullOrWhiteSpace(devName) && devName != "null")
-                friendly = devName.Trim();
-            else if (c1 == 0 && !string.IsNullOrWhiteSpace(market))
-                friendly = market.Trim();
-            else if (!string.IsNullOrWhiteSpace(detectedModel))
-                friendly = MapModelFriendlyName(detectedModel);
-
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_isClosing) return;
-                _detectedDeviceName = friendly;
-                HeroDeviceNameText.Text = friendly;
-                ArrangeTabNameText.Text = friendly;
-            });
-        });
-    }
-
-    private static string MapModelFriendlyName(string model)
-    {
-        if (model.Contains("SM X710", StringComparison.OrdinalIgnoreCase) ||
-            model.Contains("SM-X710", StringComparison.OrdinalIgnoreCase))
-            return "Galaxy Tab S9";
-        if (model.Contains("SM X810", StringComparison.OrdinalIgnoreCase))
-            return "Galaxy Tab S9+";
-        if (model.Contains("SM X910", StringComparison.OrdinalIgnoreCase))
-            return "Galaxy Tab S9 Ultra";
-        return model;
     }
 
     private void PopulateMonitorPreviews()
@@ -729,85 +682,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnModeCardClick(object sender, RoutedEventArgs e)
+    private async void OnModeCardClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is string tag && !_sessionActive)
+        if (sender is not Button b || b.Tag is not string tag || tag == _selectedMode ||
+            _stoppingForModeChange || _isClosing) return;
+        // A QR listener starts on launch. Let users change its source before a viewer connects.
+        if (_sessionActive)
         {
-            _selectedMode = tag;
-            HideFriendlyError();
-            UpdateModeVisuals();
-            SaveSettings();
+            if (_lastState is not ("Preparing" or "Discovering" or "Failed" or "Idle")) return;
+            _stoppingForModeChange = true;
+            try { await StopSessionGracefullyAsync(); }
+            finally { _stoppingForModeChange = false; }
+            if (_isClosing) return;
         }
-    }
-
-    private async void OnInstallDriverClick(object sender, RoutedEventArgs e)
-    {
-        string? infPath = FindDriverInfPath();
-        if (infPath == null)
-        {
-            await ShowSimpleDialogAsync("Driver Package Not Found",
-                "Could not locate DeskWingIdd.inf alongside the application. Re-run the DeskWing installer to restore driver files.");
-            return;
-        }
-
-        try
-        {
-            AppendLog($"Installing virtual display driver from {infPath}...");
-            var psi = new ProcessStartInfo
-            {
-                FileName = "pnputil.exe",
-                Arguments = $"/add-driver \"{infPath}\" /install",
-                UseShellExecute = true,
-                Verb = "runas"
-            };
-            using var proc = Process.Start(psi);
-            if (proc != null) await proc.WaitForExitAsync();
-
-            await RefreshAllAsync();
-
-            if (_sources?.ExtendAvailable == true)
-            {
-                await ShowSimpleDialogAsync("Driver Installed",
-                    "DeskWing virtual display driver is active. Extended Display is now ready to use.");
-            }
-            else
-            {
-                await ShowSimpleDialogAsync("Driver Signature Required",
-                    "Windows did not activate the virtual display driver because this PC enforces Microsoft WHQL/Attestation driver signing.\n\n" +
-                    "Bundled package location:\n" + infPath + "\n\n" +
-                    "For production installers, sign deskwingidd.cat via Microsoft Partner Center Hardware Dashboard. " +
-                    "On a development/test PC, enable Test Signing (bcdedit /set testsigning on) or install in a test VM.\n\n" +
-                    "Mirror Display and Share an App continue to work without any driver.");
-            }
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            AppendLog("Driver installation cancelled by user (UAC prompt declined).");
-        }
-        catch (Exception ex)
-        {
-            await ShowSimpleDialogAsync("Driver Install Error", ex.Message);
-        }
-    }
-
-    private static string? FindDriverInfPath()
-    {
-        string bundled = Path.Combine(AppContext.BaseDirectory, "driver", "DeskWingIdd.inf");
-        if (File.Exists(bundled)) return bundled;
-        string repoBuilt = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\..\..\..\build\driver\DeskWingIdd.inf"));
-        return File.Exists(repoBuilt) ? repoBuilt : null;
-    }
-
-    private async Task ShowSimpleDialogAsync(string title, string message)
-    {
-        var dlg = new ContentDialog
-        {
-            XamlRoot = RootGrid.XamlRoot,
-            Title = title,
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            CloseButtonText = "OK"
-        };
-        await dlg.ShowAsync();
+        _selectedMode = tag;
+        HideFriendlyError();
+        UpdateModeVisuals();
+        SaveSettings();
     }
 
     private async void OnOpenExtendSetupGuideClick(object sender, RoutedEventArgs e)
@@ -819,8 +710,8 @@ public sealed partial class MainWindow : Window
             Content = new TextBlock
             {
                 Text = "Windows requires a signed virtual display driver to create an independent extended desktop.\n\n" +
-                       "The DeskWing installer automatically installs DeskWingIdd when packaged with a Microsoft-signed driver catalog.\n\n" +
-                       "On a development/test PC, click 'Install Driver' after enabling test-signing, or use Mirror Display and Share an App immediately without driver setup.",
+                       "Select the optional Amyuni USB Mobile Monitor driver in DeskWing setup. The free driver may open a third-party advertising page. Restart Windows if prompted.\n\n" +
+                       "Mirror Display and Share an App can be used without the virtual display driver.",
                 TextWrapping = TextWrapping.Wrap
             },
             CloseButtonText = "Got It"
@@ -905,8 +796,8 @@ public sealed partial class MainWindow : Window
 
         if (requestedMode == "extend" && (_sources == null || !_sources.ExtendAvailable))
         {
-            ShowFriendlyError("Extended display requires a one-time setup.",
-                "DeskWingIdd virtual display driver interface is not installed on this PC.");
+            ShowFriendlyError("Choose the optional Extend Display driver in DeskWing setup.",
+                "No compatible virtual display adapter is active.");
             return;
         }
 
@@ -933,6 +824,11 @@ public sealed partial class MainWindow : Window
         }
 
         if (_selectedTransport == "lan-tls") argList.Add("--lan-tls");
+        if (!string.IsNullOrEmpty(_webToken))
+        {
+            argList.Add("--web-token");
+            argList.Add(_webToken);
+        }
         if (_settings.ForwardAudio) argList.Add("--audio");
 
         if (requestedMode != "demo" && !_settings.ViewOnly)
@@ -955,7 +851,7 @@ public sealed partial class MainWindow : Window
         {
             if (AppWindowList.SelectedItem is not AppWindowEntry app || app.Hwnd == 0)
             {
-                ShowFriendlyError("Choose an open application to share on your tablet.", "No window selected.");
+                ShowFriendlyError("Choose an open window to share.", "No window selected.");
                 return;
             }
             _settings.RecordRecentApp(app.AppName);
@@ -1007,6 +903,7 @@ public sealed partial class MainWindow : Window
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!ReferenceEquals(proc, _hostProcess)) return;
                     _sessionActive = false;
                     _sessionControlApproved = false;
                     _lastControlRequested = false;
@@ -1020,6 +917,7 @@ public sealed partial class MainWindow : Window
                         CancelConnectBtn.Visibility = Visibility.Collapsed;
                         PrimaryConnectBtn.IsEnabled = true;
                         UpdateModeVisuals();
+                        SetWebQrStatus("Stopped", "#FF9F0A");
                         if (failed)
                             SetFriendlyStatus("Connection interrupted", isInterrupted: true);
                         else
@@ -1037,10 +935,12 @@ public sealed partial class MainWindow : Window
             CancelConnectBtn.Visibility = Visibility.Visible;
             ConnectingProgressPanel.Visibility = Visibility.Visible;
             ConnectingStatusLabel.Text = _selectedTransport == "lan-tls"
-                ? "Waiting for your tablet over Wi-Fi..."
-                : "Ready — tap Connect in DeskWing Viewer on your tablet.";
+                ? "Scan the QR code below or open Viewer over Wi-Fi."
+                : "Select Connect in DeskWing Viewer.";
+            SetWebQrStatus("Waiting", "#30D158");
+            _ = ShowWebQrCardAsync();
             SetFriendlyStatus("Connecting", isSearching: true);
-            _tray.UpdateTooltip("DeskWing · Waiting for tablet");
+            _tray.UpdateTooltip("DeskWing · Waiting for Viewer");
         }
         catch (Exception ex)
         {
@@ -1064,16 +964,24 @@ public sealed partial class MainWindow : Window
         return (w, h);
     }
 
+    private void ResetViewerName()
+    {
+        _detectedDeviceName = "Android device";
+        HeroDeviceNameText.Text = "DeskWing Viewer";
+        ArrangeTabNameText.Text = "Display";
+    }
+
     private void SetSessionViewActive(bool connected)
     {
+        if (!connected) ResetViewerName();
         IdleSetupContainer.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         ActiveSessionCard.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
         DevicesHeroTitle.Text = connected
             ? $"Sharing with {_detectedDeviceName}"
             : "Your workspace, extended.";
         DevicesHeroSubtitle.Text = connected
-            ? "Your tablet is active as a second screen."
-            : "Turn your tablet into another screen.";
+            ? "Your display is connected."
+            : "Turn any phone, tablet, or browser into a second screen.";
         if (connected)
         {
             ActiveSessionDeviceText.Text = _selectedMode switch
@@ -1114,10 +1022,15 @@ public sealed partial class MainWindow : Window
             bool enteringStreaming = _lastState != "Streaming" && snap.State == "Streaming";
             _lastState = snap.State;
 
-            if (!string.IsNullOrWhiteSpace(snap.Peer))
+            if (string.IsNullOrWhiteSpace(snap.Peer))
+            {
+                ResetViewerName();
+            }
+            else
             {
                 _detectedDeviceName = snap.Peer;
                 HeroDeviceNameText.Text = snap.Peer;
+                ArrangeTabNameText.Text = snap.Peer;
                 if (_sessionActive)
                 {
                     DevicesHeroTitle.Text = $"Sharing with {snap.Peer}";
@@ -1161,9 +1074,16 @@ public sealed partial class MainWindow : Window
             }
             else if (snap.State == "Discovering")
             {
+                if (ActiveSessionCard.Visibility == Visibility.Visible)
+                {
+                    _sessionTimer.Stop();
+                    SetSessionViewActive(false);
+                    ConnectingProgressPanel.Visibility = Visibility.Visible;
+                    CancelConnectBtn.Visibility = Visibility.Visible;
+                }
                 ConnectingStatusLabel.Text = _selectedTransport == "lan-tls"
-                    ? "Searching for your tablet over Wi-Fi..."
-                    : "Ready — tap Connect in DeskWing Viewer on your tablet.";
+                    ? "Open Viewer and select this PC over Wi-Fi."
+                    : "Select Connect in DeskWing Viewer.";
                 SetFriendlyStatus("Searching for devices", isSearching: true);
             }
             else if (snap.State is "PreparingDisplay" or "WaitingForFirstFrame")
@@ -1195,11 +1115,11 @@ public sealed partial class MainWindow : Window
 
     private static string MapFriendlyError(string code, string fallback) => code switch
     {
-        "DRIVER_MISSING" => "Extended display requires a one-time setup.",
-        "APPROVAL_DENIED" => "Connection declined. Tap Connect on your tablet whenever you're ready.",
-        "APPROVAL_TIMEOUT" => "Connection request timed out. Tap Connect on your tablet to try again.",
-        "DECODER_TIMEOUT" => "Your tablet took too long to display the first frame. Check your cable or Wi-Fi and try again.",
-        "TRUST_REVOKED" => "Session ended. Reconnect from your tablet when ready.",
+        "DRIVER_MISSING" => "Choose the optional Extend Display driver in DeskWing setup.",
+        "APPROVAL_DENIED" => "Connection declined. Select Connect in Viewer whenever you're ready.",
+        "APPROVAL_TIMEOUT" => "Connection request timed out. Select Connect in Viewer to try again.",
+        "DECODER_TIMEOUT" => "Viewer took too long to display the first frame. Check your cable or Wi-Fi and try again.",
+        "TRUST_REVOKED" => "Session ended. Reconnect from Viewer when ready.",
         "SOURCE_LOST" or "INVALID_MONITOR" or "INVALID_WINDOW" => "The selected screen or app closed. Choose another and try again.",
         "PORT_BIND_FAILED" => "Another DeskWing session is already running. Close it and try again.",
         "DESKTOP_LOCKED" => "Sharing paused automatically because Windows was locked.",
@@ -1271,7 +1191,7 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                using var cts = new CancellationTokenSource(1200);
+                using var cts = new CancellationTokenSource(_selectedMode == "extend" ? 14000 : 1200);
                 await _hostProcess.WaitForExitAsync(cts.Token);
             }
             catch { }
@@ -1378,7 +1298,7 @@ public sealed partial class MainWindow : Window
     private void OnDisplayOptionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_uiReady || _suppressUiEvents) return;
-        _settings.ResolutionPreset = GetSelectedComboTag(DisplayResolutionCombo, "Native");
+        _settings.ResolutionPreset = GetSelectedComboTag(DisplayResolutionCombo, "2560x1600");
         if (int.TryParse(GetSelectedComboTag(DisplayFpsCombo, "60"), out int fps)) _settings.Fps = fps;
         _settings.Orientation = GetSelectedComboTag(DisplayOrientationCombo, "Landscape");
         if (int.TryParse(GetSelectedComboTag(DisplayScaleCombo, "150"), out int sc)) _settings.DisplayScalePercent = sc;
@@ -1501,6 +1421,8 @@ public sealed partial class MainWindow : Window
 
     private void OnJumpToDisplayClick(object sender, RoutedEventArgs e) => SwitchToNav("display");
 
+    private void OnHelpDevicesClick(object sender, RoutedEventArgs e) => SwitchToNav("devices");
+
     private void OnOpenAdvancedFromHelpClick(object sender, RoutedEventArgs e)
     {
         SwitchToNav("settings");
@@ -1570,7 +1492,7 @@ public sealed partial class MainWindow : Window
     private void OnScanAdbClick(object sender, RoutedEventArgs e)
     {
         RefreshAdbDeviceList();
-        _ = QueryFriendlyAdbDeviceNameAsync();
+
     }
 
     private void OnAdbComboChanged(object sender, SelectionChangedEventArgs e)
@@ -1625,7 +1547,7 @@ public sealed partial class MainWindow : Window
             {
                 if (part.StartsWith("model:", StringComparison.OrdinalIgnoreCase))
                 {
-                    model = " · " + MapModelFriendlyName(part[6..].Replace('_', ' '));
+                    model = " · " + part[6..].Replace('_', ' ');
                     break;
                 }
             }
@@ -1678,7 +1600,7 @@ public sealed partial class MainWindow : Window
         var (devCode, devOut) = RunAdbArgs(adb, "devices", "-l");
         if (devCode != 0)
         {
-            friendlyError = "Could not detect your tablet over USB. Try unplugging and reconnecting the cable.";
+            friendlyError = "Could not detect your device over USB. Try unplugging and reconnecting the cable.";
             technicalError = $"adb devices exit {devCode}: {devOut}";
             return false;
         }
@@ -1703,7 +1625,7 @@ public sealed partial class MainWindow : Window
             if (online.Count == 1) serial = online[0];
             else if (online.Count > 1)
             {
-                friendlyError = "Multiple USB devices are connected. Choose your tablet under Advanced Settings.";
+                friendlyError = "Multiple USB devices are connected. Choose your device under Advanced Settings.";
                 technicalError = $"Multiple ADB targets: {string.Join(", ", online)}";
                 return false;
             }
@@ -1713,17 +1635,17 @@ public sealed partial class MainWindow : Window
         {
             if (unauthorized.Count > 0)
             {
-                friendlyError = "Unlock your tablet and accept the USB permission prompt.";
+                friendlyError = "Unlock your device and accept the USB permission prompt.";
                 technicalError = $"Unauthorized device(s): {string.Join(", ", unauthorized)}";
             }
             else if (offline.Count > 0)
             {
-                friendlyError = "Your tablet USB connection is offline. Unplug and reconnect a data-capable cable.";
+                friendlyError = "The USB connection is offline. Unplug and reconnect a data-capable cable.";
                 technicalError = $"Offline device(s): {string.Join(", ", offline)}";
             }
             else
             {
-                friendlyError = "No tablet detected over USB. Connect a data cable or switch to Wi-Fi.";
+                friendlyError = "No device detected over USB. Connect a data cable or switch to Wi-Fi.";
                 technicalError = "No authorized ADB device found.";
             }
             return false;
@@ -1807,6 +1729,281 @@ public sealed partial class MainWindow : Window
         if (!_isClosing && DiagnosticsLog != null)
         {
             DiagnosticsLog.Text = string.Join(Environment.NewLine, _logLines);
+        }
+    }
+
+    private string _currentWebViewerUrl = "";
+    private string _webToken = GenerateWebToken();
+    private bool _hotspotActive = false;
+    private bool _showingWifiQr = false;
+    private HotspotStatus? _lastHotspotStatus;
+
+    private static string GenerateWebToken()
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    private void SetWebQrStatus(string label, string hexColor)
+    {
+        WebQrStatusText.Text = label;
+        try
+        {
+            byte r = Convert.ToByte(hexColor.Substring(1, 2), 16);
+            byte g = Convert.ToByte(hexColor.Substring(3, 2), 16);
+            byte b = Convert.ToByte(hexColor.Substring(5, 2), 16);
+            WebQrStatusDot.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, r, g, b));
+        }
+        catch { }
+    }
+
+    private async Task InitializeLiveQrAndHotspotAsync()
+    {
+        await RefreshAllAsync();
+
+        // Check existing Windows Firewall rule state
+        _ = UpdateFirewallButtonStateAsync();
+
+        // Check if Windows Mobile Hotspot is already running
+        var hs = HotspotHelper.GetStatus();
+        await ApplyHotspotUiAsync(hs);
+
+        // Render QR right away, then auto-start LAN HTTPS host so the QR is immediately live
+        await ShowWebQrCardAsync();
+
+        if (!_sessionActive && !_isClosing && File.Exists(HostIpcClient.FindHostExecutable()))
+        {
+            _selectedTransport = "lan-tls";
+            if (_selectedMode is not ("share-monitor" or "share-window" or "extend"))
+                _selectedMode = "share-monitor";
+            UpdateConnectionMethodVisuals();
+            UpdateModeVisuals();
+            // Never replace an unavailable private desktop with a mirror of the PC.
+            if (_selectedMode == "extend" && _sources?.ExtendAvailable != true) return;
+            OnPrimaryConnectClick(this, new RoutedEventArgs());
+        }
+    }
+
+    private async Task UpdateFirewallButtonStateAsync()
+    {
+        bool hasRule = await Task.Run(() =>
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -Command \"if (Get-NetFirewallRule -DisplayName 'DeskWing Local' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' }) { exit 0 } else { exit 1 }\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using var p = Process.Start(psi);
+                p?.WaitForExit(4000);
+                return p?.ExitCode == 0;
+            }
+            catch { return false; }
+        });
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            AllowFirewallBtn.Visibility = hasRule ? Visibility.Collapsed : Visibility.Visible;
+        });
+    }
+
+    private async Task ApplyHotspotUiAsync(HotspotStatus hs)
+    {
+        _lastHotspotStatus = hs;
+        _hotspotActive = hs.IsActive;
+        HotspotStatusText.Text = hs.Message;
+        ToggleHotspotBtn.Content = hs.IsActive ? "Stop Hotspot" : "Use Hotspot";
+
+        if (hs.IsActive && !string.IsNullOrEmpty(hs.WifiQrPayload))
+        {
+            HotspotCredsText.Text = $"{hs.Ssid}  ·  {hs.Passphrase}";
+            HotspotJoinPanel.Visibility = Visibility.Visible;
+            _showingWifiQr = true;
+            await UpdateSingleQrDisplayAsync();
+        }
+        else
+        {
+            HotspotJoinPanel.Visibility = Visibility.Collapsed;
+            _showingWifiQr = false;
+            await UpdateSingleQrDisplayAsync();
+        }
+    }
+
+    private async Task UpdateSingleQrDisplayAsync()
+    {
+        if (_hotspotActive && _showingWifiQr && _lastHotspotStatus != null &&
+            !string.IsNullOrEmpty(_lastHotspotStatus.WifiQrPayload))
+        {
+            WebQrNetworkHintText.Text = "Scan to join PC Wi-Fi, then switch to 2. Open Screen.";
+            WebQrUrlText.Text = _lastHotspotStatus.Ssid;
+            WebQrImage.Source = await RenderQrBitmapAsync(_lastHotspotStatus.WifiQrPayload, 8);
+            HotspotStepWifiBtn.Style = (Style)Application.Current.Resources["DwPrimaryButtonStyle"];
+            HotspotStepScreenBtn.Style = (Style)Application.Current.Resources["DwSecondaryButtonStyle"];
+            return;
+        }
+
+        string ip = _hotspotActive ? "192.168.137.1" : GetPrimaryLanIpv4();
+        string url = $"https://{ip}:28261/s/{_webToken}";
+        _currentWebViewerUrl = url;
+        WebQrUrlText.Text = $"{ip}:28261";
+        WebQrNetworkHintText.Text = _hotspotActive
+            ? "Scan to open DeskWing. Tap Advanced → Proceed once."
+            : "Scan on same Wi-Fi. Tap Advanced → Proceed once.";
+        WebQrImage.Source = await RenderQrBitmapAsync(url, 8);
+        if (_hotspotActive)
+        {
+            HotspotStepWifiBtn.Style = (Style)Application.Current.Resources["DwSecondaryButtonStyle"];
+            HotspotStepScreenBtn.Style = (Style)Application.Current.Resources["DwPrimaryButtonStyle"];
+        }
+    }
+
+    private async void OnHotspotStepWifiClick(object sender, RoutedEventArgs e)
+    {
+        _showingWifiQr = true;
+        await UpdateSingleQrDisplayAsync();
+    }
+
+    private async void OnHotspotStepScreenClick(object sender, RoutedEventArgs e)
+    {
+        _showingWifiQr = false;
+        await UpdateSingleQrDisplayAsync();
+    }
+
+    private static async Task<BitmapImage> RenderQrBitmapAsync(string content, int pixelsPerModule)
+    {
+        using var qrGen = new QRCodeGenerator();
+        using var qrData = qrGen.CreateQrCode(content, QRCodeGenerator.ECCLevel.M);
+        var qrCode = new PngByteQRCode(qrData);
+        byte[] pngBytes = qrCode.GetGraphic(pixelsPerModule);
+
+        var bitmap = new BitmapImage();
+        using var stream = new InMemoryRandomAccessStream();
+        using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+        {
+            writer.WriteBytes(pngBytes);
+            await writer.StoreAsync();
+            await writer.FlushAsync();
+            writer.DetachStream();
+        }
+        stream.Seek(0);
+        await bitmap.SetSourceAsync(stream);
+        return bitmap;
+    }
+
+    private static string GetPrimaryLanIpv4()
+    {
+        try
+        {
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0);
+            socket.Connect("8.8.8.8", 65530);
+            if (socket.LocalEndPoint is IPEndPoint ep)
+                return ep.Address.ToString();
+        }
+        catch { }
+
+        try
+        {
+            foreach (var ip in Dns.GetHostEntry(Dns.GetHostName()).AddressList)
+            {
+                if (ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
+                {
+                    string s = ip.ToString();
+                    if (!s.StartsWith("169.254.") && !s.StartsWith("192.168.56."))
+                        return s;
+                }
+            }
+        }
+        catch { }
+        return "127.0.0.1";
+    }
+
+    private async Task ShowWebQrCardAsync(int webPort = 28261)
+    {
+        try
+        {
+            await UpdateSingleQrDisplayAsync();
+            WebQrConnectCard.Visibility = _selectedTransport == "usb-adb"
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"QR render failed: {ex.Message}");
+        }
+    }
+
+    private void OnCopyWebUrlClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_currentWebViewerUrl)) return;
+        var pkg = new DataPackage();
+        pkg.SetText(_currentWebViewerUrl);
+        Clipboard.SetContent(pkg);
+        CopyWebUrlBtn.Content = "Copied";
+        _ = Task.Delay(1500).ContinueWith(_ =>
+            DispatcherQueue.TryEnqueue(() => CopyWebUrlBtn.Content = "Copy"));
+    }
+
+    private async void OnRegenWebUrlClick(object sender, RoutedEventArgs e)
+    {
+        _webToken = GenerateWebToken();
+        await ShowWebQrCardAsync();
+        if (_sessionActive)
+        {
+            await StopSessionGracefullyAsync();
+            await Task.Delay(300);
+            _selectedTransport = "lan-tls";
+            UpdateConnectionMethodVisuals();
+            UpdateModeVisuals();
+            OnPrimaryConnectClick(this, new RoutedEventArgs());
+        }
+        AppendLog("Generated new private QR link.");
+    }
+
+    private async void OnToggleHotspotClick(object sender, RoutedEventArgs e)
+    {
+        ToggleHotspotBtn.IsEnabled = false;
+        try
+        {
+            HotspotStatusText.Text = _hotspotActive ? "Stopping hotspot…" : "Starting Direct Hotspot…";
+            var hs = _hotspotActive ? await HotspotHelper.StopAsync() : await HotspotHelper.StartAsync();
+            await ApplyHotspotUiAsync(hs);
+            await ShowWebQrCardAsync();
+            AppendLog(hs.Message);
+        }
+        finally
+        {
+            ToggleHotspotBtn.IsEnabled = true;
+        }
+    }
+
+    private void OnAllowFirewallClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -Command \"Remove-NetFirewallRule -DisplayName 'DeskWing Local' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'DeskWing Local' -Direction Inbound -Protocol TCP -LocalPort 28260,28261 -Action Allow -Profile Private,Public\"",
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            var p = Process.Start(psi);
+            if (p != null)
+            {
+                _ = Task.Run(() =>
+                {
+                    p.WaitForExit(15000);
+                    _ = UpdateFirewallButtonStateAsync();
+                });
+            }
+            AppendLog("Requested Windows Firewall allow rule for ports 28260,28261.");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"Firewall setup canceled or failed: {ex.Message}");
         }
     }
 }

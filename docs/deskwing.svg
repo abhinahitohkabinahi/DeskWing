@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 284" role="img" aria-labelledby="title">
+  <title id="title">DeskWing connects a Windows desktop to an Android device</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#202542"/><stop offset="1" stop-color="#091426"/></linearGradient>
+    <linearGradient id="wave" x2="1" y2=".3"><stop stop-color="#9886ff"/><stop offset="1" stop-color="#41e6cc"/></linearGradient>
+    <clipPath id="screens"><rect x="523" y="52" width="278" height="158" rx="7"/><rect x="830" y="102" width="168" height="108" rx="9"/></clipPath>
+  </defs>
+  <rect width="1040" height="284" rx="20" fill="url(#sky)"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="54" y="82" font-size="14" letter-spacing="3" fill="#6ce6db">WINDOWS 11   +   ANDROID</text>
+    <text x="50" y="159" font-size="76" font-weight="700" letter-spacing="-3" fill="#f5f7ff">DeskWing</text>
+    <text x="55" y="203" font-size="21" fill="#c4cae3">One more screen for your PC.</text>
+  </g>
+  <path d="M662 213V236M615 237H709" stroke="#99a8ca" stroke-width="8" stroke-linecap="round"/>
+  <g fill="#0b1329" stroke="#a8badb" stroke-width="3"><rect x="516" y="45" width="292" height="172" rx="13"/><rect x="823" y="95" width="182" height="122" rx="15"/></g>
+  <g clip-path="url(#screens)">
+    <path fill="#254675" d="M520 50H1000V214H520z"/>
+    <path fill="url(#wave)" d="M510 100C655 321 824 35 1010 130V220H510Z"/>
+    <path fill="#172554" opacity=".7" d="M510 150Q620 260 810 161T1040 140V220H510Z"/>
+    <path fill="none" stroke="#acfff4" stroke-width="2" d="M510 123C655 344 824 58 1010 153"/>
+  </g>
+</svg>

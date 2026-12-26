@@ -1,0 +1,4 @@
+*.inf -text
+*.txt -text
+*.cat -text
+*.dll -text

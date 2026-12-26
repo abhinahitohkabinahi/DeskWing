@@ -1,0 +1,39 @@
+name: Report a bug
+description: Describe a reproducible problem with DeskWing.
+body:
+  - type: markdown
+    attributes:
+      value: "Remove device IDs, network addresses, pairing codes and private content. Do not post raw logs or security vulnerabilities here."
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - Wi-Fi
+        - USB cable
+        - Both
+        - Before connecting
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Display mode
+      options:
+        - Mirror Display
+        - Share an App
+        - Extend Display
+        - Other or unknown
+  - type: input
+    id: environment
+    attributes:
+      label: Windows version, Android version, device model and DeskWing build
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: "What steps reproduce the problem? What did you expect and what happened instead?"
+      description: Include any redacted error message and which device showed it.
+    validations:
+      required: true

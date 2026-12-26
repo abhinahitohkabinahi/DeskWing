@@ -15,7 +15,7 @@ public sealed class UserSettings
     public int PresetIndex { get; set; } = 0;
     public int BitrateMbps { get; set; } = 30;
     public int Fps { get; set; } = 60;
-    public string ResolutionPreset { get; set; } = "Native";
+    public string ResolutionPreset { get; set; } = "2560x1600";
     public string Orientation { get; set; } = "Landscape";
     public int DisplayScalePercent { get; set; } = 150;
     public string TabletPosition { get; set; } = "Right"; // Left, Right, Top, Bottom

@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>DeskWing — Second Screen</title>
+  <style>
+    :root {
+      --bg: #0b0b0d;
+      --surface: rgba(24, 24, 28, 0.82);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f5f5f7;
+      --muted: #98989f;
+      --accent: #007aff;
+      --ok: #30d158;
+      --warn: #ff9f0a;
+      --err: #ff453a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none; touch-action: none;
+    }
+    #stage {
+      display: block; width: 100vw; height: 100vh;
+      cursor: default;
+    }
+    #pill {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 12px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      font-size: 12px; line-height: 1; z-index: 20;
+      transition: opacity 0.25s ease;
+    }
+    #pill.idle { opacity: 0.35; }
+    #pill:hover { opacity: 1; }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--warn); flex-shrink: 0;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    #statusText { font-weight: 600; white-space: nowrap; }
+    #metaText { color: var(--muted); white-space: nowrap; }
+    button {
+      background: rgba(255,255,255,0.08); color: var(--text);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 5px 10px; font-size: 11px; font-weight: 600;
+      cursor: pointer; transition: background 0.15s;
+    }
+    button:hover { background: rgba(255,255,255,0.16); }
+    button.active { background: var(--accent); border-color: var(--accent); }
+    #overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px;
+      text-align: center; padding: 24px; background: rgba(11,11,13,0.9);
+      z-index: 10;
+    }
+    #overlay.hidden { display: none; }
+    #overlay h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    #overlay p { margin: 0; max-width: 460px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    #overlay code {
+      background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 5px;
+      color: var(--text); font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="pill">
+    <span id="dot" class="dot"></span>
+    <span id="statusText">Connecting…</span>
+    <span id="metaText"></span>
+    <button id="btnInput" class="active" title="Toggle mouse/touch/keyboard control">Control</button>
+    <button id="btnResync" title="Request keyframe">Resync</button>
+    <button id="btnFull" title="Toggle fullscreen">Fullscreen</button>
+  </div>
+
+  <div id="overlay">
+    <h1 id="overlayTitle">DeskWing Second Screen</h1>
+    <p id="overlayDesc">Connecting to your Windows PC…</p>
+  </div>
+
+<script>
+(() => {
+  const MAGIC = 0x5444; // "TD"
+  const VERSION = 1;
+  const HEADER_SIZE = 24;
+  const MSG = {
+    MODE_SET: 0x04,
+    AVC_CONFIG: 0x05,
+    VIDEO_FRAME: 0x06,
+    IDR_REQUEST: 0x07,
+    HEARTBEAT: 0x08,
+    INPUT_EVENT: 0x09,
+    CLOSE: 0x0B,
+    SCREEN_BLANK: 0x0C,
+    KEY_EVENT: 0x0F,
+  };
+  const ACTION = { MOVE: 0, DOWN: 1, UP: 2, RIGHT_CLICK: 3, SCROLL: 4, CANCEL_ALL: 5 };
+
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const pill = document.getElementById('pill');
+  const dot = document.getElementById('dot');
+  const statusText = document.getElementById('statusText');
+  const metaText = document.getElementById('metaText');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayDesc = document.getElementById('overlayDesc');
+  const btnInput = document.getElementById('btnInput');
+  const btnResync = document.getElementById('btnResync');
+  const btnFull = document.getElementById('btnFull');
+
+  let ws = null;
+  let decoder = null;
+  let videoW = 0, videoH = 0, videoFps = 0;
+  let avcConfig = null;
+  let hasDecodedFrame = false;
+  let waitingForKey = true;
+  let inputEnabled = true;
+  let pointerDown = false;
+  let seqOut = 1;
+  let modeGen = 1;
+  let framesInSec = 0;
+  let fpsTimer = performance.now();
+  let lastMoveSent = 0;
+  let idleTimer = null;
+
+  function setPillState(kind, label) {
+    dot.className = 'dot' + (kind === 'ok' ? ' ok' : kind === 'err' ? ' err' : '');
+    statusText.textContent = label;
+  }
+
+  function showOverlay(title, html) {
+    overlayTitle.textContent = title;
+    overlayDesc.innerHTML = html;
+    overlay.classList.remove('hidden');
+  }
+
+  function hideOverlay() {
+    overlay.classList.add('hidden');
+  }
+
+  function bumpPill() {
+    pill.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (hasDecodedFrame) pill.classList.add('idle');
+    }, 3500);
+  }
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  function drawFrame(frame) {
+    const cw = canvas.width, ch = canvas.height;
+    const vw = frame.displayWidth, vh = frame.displayHeight;
+    videoW = vw; videoH = vh;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, cw, ch);
+    const scale = Math.min(cw / vw, ch / vh);
+    const rw = vw * scale, rh = vh * scale;
+    const rx = (cw - rw) * 0.5, ry = (ch - rh) * 0.5;
+    ctx.drawImage(frame, rx, ry, rw, rh);
+    frame.close();
+
+    if (!hasDecodedFrame) {
+      hasDecodedFrame = true;
+      hideOverlay();
+      setPillState('ok', 'Live');
+      bumpPill();
+    }
+    framesInSec++;
+    const now = performance.now();
+    if (now - fpsTimer >= 1000) {
+      const fps = Math.round((framesInSec * 1000) / (now - fpsTimer));
+      metaText.textContent = `${vw}×${vh} · ${fps} FPS`;
+      framesInSec = 0;
+      fpsTimer = now;
+    }
+  }
+
+  function extractCodecFromAnnexB(bytes) {
+    // Scan for SPS NAL (type 7) after 00 00 01 or 00 00 00 01
+    for (let i = 0; i + 7 < bytes.length; i++) {
+      let scLen = 0;
+      if (bytes[i] === 0 && bytes[i+1] === 0 && bytes[i+2] === 1) scLen = 3;
+      else if (bytes[i] === 0 && bytes[i+1] === 0 && bytes[i+2] === 0 && bytes[i+3] === 1) scLen = 4;
+      if (scLen > 0) {
+        const nalIdx = i + scLen;
+        if (nalIdx + 3 < bytes.length && (bytes[nalIdx] & 0x1F) === 7) {
+          const p = bytes[nalIdx + 1].toString(16).padStart(2, '0');
+          const c = bytes[nalIdx + 2].toString(16).padStart(2, '0');
+          const l = bytes[nalIdx + 3].toString(16).padStart(2, '0');
+          return `avc1.${p}${c}${l}`;
+        }
+        i = nalIdx;
+      }
+    }
+    return 'avc1.42c02a';
+  }
+
+  function initDecoder(configBytes) {
+    if (!('VideoDecoder' in window)) {
+      setPillState('err', 'Unsupported browser');
+      showOverlay(
+        'WebCodecs not available in this browser',
+        'Open this link using <code>https://</code> in a modern <code>Chrome</code>, <code>Edge</code>, or <code>Brave</code> browser and tap <strong>Advanced → Proceed</strong> on the local certificate warning once.'
+      );
+      return false;
+    }
+    if (decoder) {
+      try { decoder.close(); } catch (_) {}
+      decoder = null;
+    }
+    const codec = extractCodecFromAnnexB(configBytes);
+    try {
+      decoder = new VideoDecoder({
+        output: drawFrame,
+        error: (err) => {
+          console.error('[DeskWing Web] Decoder error:', err);
+          waitingForKey = true;
+          sendPacket(MSG.IDR_REQUEST, null);
+        }
+      });
+      decoder.configure({
+        codec,
+        optimizeForLatency: true,
+        hardwareAcceleration: 'prefer-hardware'
+      });
+      waitingForKey = true;
+      return true;
+    } catch (e) {
+      console.error('[DeskWing Web] configure failed:', e);
+      setPillState('err', 'Decoder error');
+      return false;
+    }
+  }
+
+  function sendPacket(type, payloadBytes) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const plen = payloadBytes ? payloadBytes.length : 0;
+    const buf = new ArrayBuffer(HEADER_SIZE + plen);
+    const dv = new DataView(buf);
+    dv.setUint16(0, MAGIC, false);
+    dv.setUint8(2, VERSION);
+    dv.setUint8(3, type);
+    dv.setUint32(4, plen, false);
+    dv.setUint32(8, seqOut++, false);
+    dv.setUint32(12, modeGen, false);
+    dv.setBigUint64(16, BigInt(Math.floor(performance.now() * 1000)), false);
+    if (payloadBytes) {
+      new Uint8Array(buf, HEADER_SIZE).set(payloadBytes);
+    }
+    ws.send(buf);
+  }
+
+  function sendInput(action, nx, ny, scrollX = 0, scrollY = 0) {
+    if (!inputEnabled) return;
+    const p = new ArrayBuffer(10);
+    const dv = new DataView(p);
+    dv.setUint8(0, action);
+    dv.setUint8(1, 0);
+    dv.setUint16(2, nx, false);
+    dv.setUint16(4, ny, false);
+    dv.setInt16(6, scrollX, false);
+    dv.setInt16(8, scrollY, false);
+    sendPacket(MSG.INPUT_EVENT, new Uint8Array(p));
+  }
+
+  function sendKey(action, modifiers, vkCode, unicodeChar = 0) {
+    if (!inputEnabled) return;
+    const p = new ArrayBuffer(8);
+    const dv = new DataView(p);
+    dv.setUint8(0, action);
+    dv.setUint8(1, modifiers);
+    dv.setUint16(2, vkCode, false);
+    dv.setUint32(4, unicodeChar, false);
+    sendPacket(MSG.KEY_EVENT, new Uint8Array(p));
+  }
+
+  function normalizeClientPoint(clientX, clientY) {
+    if (videoW <= 0 || videoH <= 0) return null;
+    const sw = window.innerWidth, sh = window.innerHeight;
+    const scale = Math.min(sw / videoW, sh / videoH);
+    const rw = videoW * scale, rh = videoH * scale;
+    const rx = (sw - rw) * 0.5, ry = (sh - rh) * 0.5;
+    if (clientX < rx || clientX > rx + rw || clientY < ry || clientY > ry + rh) return null;
+    const u = (clientX - rx) / rw;
+    const v = (clientY - ry) / rh;
+    return [Math.round(u * 65535), Math.round(v * 65535)];
+  }
+
+  function handleMessage(data) {
+    if (!(data instanceof ArrayBuffer) || data.byteLength < HEADER_SIZE) return;
+    const dv = new DataView(data);
+    if (dv.getUint16(0, false) !== MAGIC || dv.getUint8(2) !== VERSION) return;
+    const type = dv.getUint8(3);
+    const plen = dv.getUint32(4, false);
+    modeGen = dv.getUint32(12, false);
+    const tsUs = dv.getBigUint64(16, false);
+    if (data.byteLength < HEADER_SIZE + plen) return;
+    const body = new Uint8Array(data, HEADER_SIZE, plen);
+
+    if (type === MSG.MODE_SET && plen === 8) {
+      const mdv = new DataView(data, HEADER_SIZE, 8);
+      videoW = mdv.getUint16(0, false);
+      videoH = mdv.getUint16(2, false);
+      videoFps = mdv.getUint16(4, false);
+      metaText.textContent = `${videoW}×${videoH} · ${videoFps} FPS`;
+    } else if (type === MSG.AVC_CONFIG && plen > 0) {
+      avcConfig = new Uint8Array(body);
+      initDecoder(avcConfig);
+    } else if (type === MSG.VIDEO_FRAME && plen > 1) {
+      const flags = body[0];
+      const isIdr = (flags & 1) !== 0;
+      const au = body.subarray(1);
+      if (!decoder || decoder.state !== 'configured') {
+        if (avcConfig) initDecoder(avcConfig);
+        return;
+      }
+      if (waitingForKey) {
+        if (!isIdr) return;
+        waitingForKey = false;
+      }
+      // Prepend SPS/PPS on IDR so decoder always has fresh parameter sets
+      let chunkData = au;
+      if (isIdr && avcConfig && avcConfig.length > 0) {
+        const merged = new Uint8Array(avcConfig.length + au.length);
+        merged.set(avcConfig, 0);
+        merged.set(au, avcConfig.length);
+        chunkData = merged;
+      }
+      try {
+        decoder.decode(new EncodedVideoChunk({
+          type: isIdr ? 'key' : 'delta',
+          timestamp: Number(tsUs),
+          data: chunkData
+        }));
+      } catch (e) {
+        waitingForKey = true;
+        sendPacket(MSG.IDR_REQUEST, null);
+      }
+    } else if (type === MSG.SCREEN_BLANK) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function getSessionToken() {
+    if (location.pathname.startsWith('/s/')) {
+      return decodeURIComponent(location.pathname.slice(3).split('/')[0] || '');
+    }
+    return new URLSearchParams(location.search).get('t') || '';
+  }
+
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const tok = getSessionToken();
+    const qs = tok ? `?t=${encodeURIComponent(tok)}` : '';
+    const url = `${proto}//${location.host}/ws${qs}`;
+    setPillState('warn', 'Connecting…');
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      setPillState('ok', 'Connected');
+      showOverlay('Waiting for stream…', 'Start mirroring on your Windows PC, or wait a moment for the next keyframe.');
+      sendPacket(MSG.IDR_REQUEST, null);
+    };
+    ws.onmessage = (ev) => handleMessage(ev.data);
+    ws.onclose = () => {
+      setPillState('err', 'Disconnected');
+      hasDecodedFrame = false;
+      waitingForKey = true;
+      showOverlay('Disconnected', 'Lost connection to DeskWing host. Reconnecting in 2 seconds…');
+      setTimeout(connect, 2000);
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) {}
+    };
+  }
+
+  // Pointer / Touch / Wheel
+  canvas.addEventListener('pointerdown', (e) => {
+    bumpPill();
+    const pt = normalizeClientPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    if (e.button === 2) {
+      sendInput(ACTION.RIGHT_CLICK, pt[0], pt[1]);
+      return;
+    }
+    pointerDown = true;
+    canvas.setPointerCapture(e.pointerId);
+    sendInput(ACTION.DOWN, pt[0], pt[1]);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    bumpPill();
+    const now = performance.now();
+    if (!pointerDown && now - lastMoveSent < 16) return;
+    const pt = normalizeClientPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    lastMoveSent = now;
+    sendInput(ACTION.MOVE, pt[0], pt[1]);
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    const pt = normalizeClientPoint(e.clientX, e.clientY);
+    if (pointerDown && pt) sendInput(ACTION.UP, pt[0], pt[1]);
+    pointerDown = false;
+  });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const pt = normalizeClientPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    const sy = Math.max(-1200, Math.min(1200, Math.round(-e.deltaY)));
+    const sx = Math.max(-1200, Math.min(1200, Math.round(e.deltaX)));
+    sendInput(ACTION.SCROLL, pt[0], pt[1], sx, sy);
+  }, { passive: false });
+
+  // Keyboard
+  window.addEventListener('keydown', (e) => {
+    if (!inputEnabled) return;
+    const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      sendKey(2, mods, 0, e.key.codePointAt(0));
+    } else if (e.keyCode) {
+      e.preventDefault();
+      sendKey(1, mods, e.keyCode, 0);
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (!inputEnabled) return;
+    if (e.key.length !== 1 && e.keyCode) {
+      const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+      sendKey(0, mods, e.keyCode, 0);
+    }
+  });
+
+  // Pill controls
+  btnInput.addEventListener('click', () => {
+    inputEnabled = !inputEnabled;
+    btnInput.classList.toggle('active', inputEnabled);
+    bumpPill();
+  });
+  btnResync.addEventListener('click', () => {
+    waitingForKey = true;
+    sendPacket(MSG.IDR_REQUEST, null);
+    bumpPill();
+  });
+  btnFull.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    bumpPill();
+  });
+
+  connect();
+})();
+</script>
+</body>
+</html>

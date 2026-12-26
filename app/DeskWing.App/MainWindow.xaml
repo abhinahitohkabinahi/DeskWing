@@ -36,7 +36,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Apple-Inspired Sidebar -->
+            <!-- Sidebar -->
             <Border x:Name="SidebarBorder" Grid.Column="0" Background="{StaticResource DwSidebarBrush}"
                     BorderBrush="{StaticResource DwBorderBrush}" BorderThickness="0,0,1,0" Padding="12,16">
                 <Grid>
@@ -111,7 +111,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="3">
                                 <TextBlock x:Name="DevicesHeroTitle" Text="Your workspace, extended." Style="{StaticResource DwPageTitleStyle}" />
-                                <TextBlock x:Name="DevicesHeroSubtitle" Text="Turn your tablet into another screen." Style="{StaticResource DwPageSubtitleStyle}" />
+                                <TextBlock x:Name="DevicesHeroSubtitle" Text="Use your Android device as a second display." Style="{StaticResource DwPageSubtitleStyle}" />
                             </StackPanel>
                             <Button x:Name="RefreshDevicesBtn" Grid.Column="1" Click="OnRefreshClick" Style="{StaticResource DwSecondaryButtonStyle}" VerticalAlignment="Center"
                                     AutomationProperties.Name="Refresh" ToolTipService.ToolTip="Scan for connected devices and open windows">
@@ -244,7 +244,7 @@
 
                                 <!-- Device Name & Friendly State -->
                                 <StackPanel HorizontalAlignment="Center" Spacing="4">
-                                    <TextBlock x:Name="HeroDeviceNameText" Text="Galaxy Tab S9" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock x:Name="HeroDeviceNameText" Text="DeskWing Viewer" TextTrimming="CharacterEllipsis" FontSize="16" FontWeight="SemiBold"
                                                Foreground="{StaticResource DwTextPrimaryBrush}" HorizontalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                         <Ellipse x:Name="HeroStateDot" Width="8" Height="8" Fill="{StaticResource DwSuccessBrush}" VerticalAlignment="Center" />
@@ -325,7 +325,7 @@
                             </Border>
                         </Grid>
 
-                        <!-- Friendly Confirmation Prompt (Shown only when tablet requests access) -->
+                        <!-- Friendly Confirmation Prompt (Shown only when device requests access) -->
                         <Border x:Name="ApprovalBannerCard" Visibility="Collapsed" Style="{StaticResource DwCardStyle}"
                                 BorderBrush="{StaticResource DwAccentBrush}" BorderThickness="1.5">
                             <Grid ColumnSpacing="16">
@@ -334,7 +334,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ApprovalDeviceText" Text="Confirm tablet connection" Style="{StaticResource DwCardTitleStyle}" />
+                                    <TextBlock x:Name="ApprovalDeviceText" Text="Confirm device connection" Style="{StaticResource DwCardTitleStyle}" />
                                     <TextBlock x:Name="ApprovalDetailsText" Text="" Style="{StaticResource DwCardBodyStyle}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -424,6 +424,86 @@
                                 </Grid>
                             </StackPanel>
 
+                            <!-- Scan QR to Connect Any Device (Shown only when Wi-Fi is selected) -->
+                            <Border x:Name="WebQrConnectCard" Visibility="Collapsed" Style="{StaticResource DwCardStyle}"
+                                    BorderBrush="{StaticResource DwBorderBrush}" BorderThickness="1" Padding="24">
+                                <Grid ColumnSpacing="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Left: ONE crisp QR code -->
+                                    <StackPanel Grid.Column="0" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Border Background="White" CornerRadius="14" Padding="10" HorizontalAlignment="Center">
+                                            <Image x:Name="WebQrImage" Width="176" Height="176" Stretch="Uniform" />
+                                        </Border>
+
+                                        <Border Background="#18181C" BorderBrush="{StaticResource DwBorderBrush}" BorderThickness="1"
+                                                CornerRadius="8" Padding="10,5" MaxWidth="220">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="WebQrUrlText" Grid.Column="0" Text="https://192.168.1.9:28261"
+                                                           FontFamily="Consolas" FontSize="11.5"
+                                                           Foreground="{StaticResource DwTextSecondaryBrush}"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Button x:Name="CopyWebUrlBtn" Grid.Column="1" Content="Copy" Click="OnCopyWebUrlClick"
+                                                        Style="{StaticResource DwSecondaryButtonStyle}" Padding="8,3" FontSize="11" />
+                                                <Button x:Name="RegenWebUrlBtn" Grid.Column="2" Content="↻" Click="OnRegenWebUrlClick"
+                                                        ToolTipService.ToolTip="Generate new private link"
+                                                        Style="{StaticResource DwSecondaryButtonStyle}" Padding="7,3" FontSize="12" />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Right: Minimal header, mode switch, short copy -->
+                                    <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <TextBlock Text="Connect a screen" FontSize="20" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource DwTextPrimaryBrush}" VerticalAlignment="Center" />
+                                            <Border Background="#18241C" BorderBrush="#26402E" BorderThickness="1"
+                                                    CornerRadius="11" Height="22" Padding="9,0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="WebQrStatusDot" Width="6" Height="6" Fill="#FF9F0A" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="WebQrStatusText" Text="Starting" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource DwTextPrimaryBrush}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="WebQrNetworkHintText" Text="Scan with your phone, tablet, or TV camera."
+                                                   FontSize="13" Foreground="{StaticResource DwTextSecondaryBrush}" TextWrapping="Wrap" />
+
+                                        <!-- Single-QR Step Switcher (visible only in Hotspot mode) -->
+                                        <StackPanel x:Name="HotspotJoinPanel" Visibility="Collapsed" Spacing="6">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Button x:Name="HotspotStepWifiBtn" Content="1. Join Wi-Fi" Click="OnHotspotStepWifiClick"
+                                                        Style="{StaticResource DwSecondaryButtonStyle}" Padding="11,5" FontSize="12" />
+                                                <Button x:Name="HotspotStepScreenBtn" Content="2. Open Screen" Click="OnHotspotStepScreenClick"
+                                                        Style="{StaticResource DwPrimaryButtonStyle}" Padding="11,5" FontSize="12" />
+                                            </StackPanel>
+                                            <TextBlock x:Name="HotspotCredsText" Text="" FontFamily="Consolas" FontSize="11.5"
+                                                       Foreground="{StaticResource DwTextSecondaryBrush}" IsTextSelectionEnabled="True" />
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                            <Button x:Name="ToggleHotspotBtn" Content="Use Hotspot" Click="OnToggleHotspotClick"
+                                                    Style="{StaticResource DwSecondaryButtonStyle}" Padding="12,7" />
+                                            <Button x:Name="AllowFirewallBtn" Content="Allow Firewall" Click="OnAllowFirewallClick"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource DwSecondaryButtonStyle}" Padding="12,7" />
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="HotspotStatusText" Visibility="Collapsed" Text="" />
+                                        <Image x:Name="HotspotQrImage" Visibility="Collapsed" Width="1" Height="1" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
                             <!-- 3 Expressive Display Modes -->
                             <StackPanel Spacing="8">
                                 <TextBlock Text="DISPLAY MODE" Style="{StaticResource DwSectionHeaderStyle}" />
@@ -487,7 +567,7 @@
                                             CornerRadius="16" BorderThickness="0" Background="Transparent">
                                         <Border x:Name="ModeAppCard" Style="{StaticResource DwCardStyle}" Padding="16" CornerRadius="16">
                                             <StackPanel Spacing="12">
-                                                <!-- Custom Illustration: App moving to tablet -->
+                                                <!-- Custom Illustration: App moving to device -->
                                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left">
                                                     <Border Width="48" Height="32" CornerRadius="5" Background="{StaticResource DwSurfaceSubtleBrush}" BorderBrush="{StaticResource DwBorderBrush}" BorderThickness="1" Padding="4">
                                                         <Border Width="14" Height="10" CornerRadius="2" Background="#4098989F" HorizontalAlignment="Left" VerticalAlignment="Top" />
@@ -498,7 +578,7 @@
                                                 </StackPanel>
                                                 <StackPanel Spacing="3">
                                                     <TextBlock Text="Share an App" Style="{StaticResource DwCardTitleStyle}" />
-                                                    <TextBlock Text="Keep a single app on your tablet." Style="{StaticResource DwCardBodyStyle}" FontSize="12" />
+                                                    <TextBlock Text="Show one window in Viewer." Style="{StaticResource DwCardBodyStyle}" FontSize="12" />
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
@@ -514,10 +594,9 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock Text="Extended display requires a one-time driver setup." FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" />
-                                            <TextBlock Text="Install the bundled DeskWing virtual display driver (or run the full installer) to enable an independent second desktop." FontSize="12" Foreground="{StaticResource DwTextSecondaryBrush}" TextWrapping="Wrap" />
+                                            <TextBlock Text="Extend Display is unavailable." FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" />
+                                            <TextBlock Text="Choose the optional Amyuni driver in DeskWing setup. The free driver may open a third-party advertising page." FontSize="12" Foreground="{StaticResource DwTextSecondaryBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <Button x:Name="ExtendInstallDriverBtn" Grid.Column="1" Content="Install Driver" Click="OnInstallDriverClick" Style="{StaticResource DwPrimaryButtonStyle}" Padding="16,8" VerticalAlignment="Center" />
                                         <Button Grid.Column="2" Content="Setup Guide" Click="OnOpenExtendSetupGuideClick" Style="{StaticResource DwSecondaryButtonStyle}" VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
@@ -634,7 +713,7 @@
                                 <StackPanel x:Name="ConnectingProgressPanel" Grid.Column="0" Visibility="Collapsed"
                                             Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                     <ProgressRing IsActive="True" Width="20" Height="20" Foreground="{StaticResource DwAccentBrush}" />
-                                    <TextBlock x:Name="ConnectingStatusLabel" Text="Connecting to tablet..." FontSize="13"
+                                    <TextBlock x:Name="ConnectingStatusLabel" Text="Connecting to Viewer..." FontSize="13"
                                                Foreground="{StaticResource DwTextSecondaryBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
 
@@ -660,7 +739,7 @@
                             <StackPanel Spacing="12">
                                 <Grid>
                                     <TextBlock Text="DISPLAY ARRANGEMENT" Style="{StaticResource DwSectionHeaderStyle}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="ArrangementHintText" Text="Drag your tablet to place it around your PC display"
+                                    <TextBlock x:Name="ArrangementHintText" Text="Drag the display to preview its position"
                                                FontSize="12" Foreground="{StaticResource DwTextSecondaryBrush}" HorizontalAlignment="Right" />
                                 </Grid>
 
@@ -672,7 +751,7 @@
                                                 CornerRadius="10" Background="#1D2B44" BorderBrush="#64748B" BorderThickness="1.5">
                                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
                                                 <TextBlock Text="PC Display" FontSize="12" FontWeight="SemiBold" Foreground="#F5F5F7" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="ArrangePcResText" Text="2560 × 1440" FontSize="11" Foreground="#98989F" HorizontalAlignment="Center" />
+                                                <TextBlock x:Name="ArrangePcResText" Text="Primary" FontSize="11" Foreground="#98989F" HorizontalAlignment="Center" />
                                             </StackPanel>
                                         </Border>
 
@@ -684,7 +763,7 @@
                                                 PointerMoved="OnArrangeTabPointerMoved"
                                                 PointerReleased="OnArrangeTabPointerReleased">
                                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
-                                                <TextBlock x:Name="ArrangeTabNameText" Text="Galaxy Tab S9" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" HorizontalAlignment="Center" />
+                                                <TextBlock x:Name="ArrangeTabNameText" Text="Display" TextTrimming="CharacterEllipsis" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" HorizontalAlignment="Center" />
                                                 <TextBlock x:Name="ArrangeTabPosText" Text="Right" FontSize="10" Foreground="{StaticResource DwAccentBrush}" HorizontalAlignment="Center" />
                                             </StackPanel>
                                         </Border>
@@ -712,8 +791,7 @@
                                     <Grid>
                                         <TextBlock Text="Resolution (Extend &amp; Demo)" FontSize="14" Foreground="{StaticResource DwTextPrimaryBrush}" VerticalAlignment="Center" />
                                         <ComboBox x:Name="DisplayResolutionCombo" HorizontalAlignment="Right" Width="210" SelectionChanged="OnDisplayOptionChanged">
-                                            <ComboBoxItem Content="Automatic (Tablet Native)" Tag="Native" />
-                                            <ComboBoxItem Content="2560 × 1600 (Sharp)" Tag="2560x1600" />
+                                                <ComboBoxItem Content="2560 × 1600 (Sharp)" Tag="2560x1600" />
                                             <ComboBoxItem Content="1920 × 1200 (Balanced)" Tag="1920x1200" />
                                         </ComboBox>
                                     </Grid>
@@ -790,7 +868,7 @@
                                             <Border x:Name="QualBatteryCard" Style="{StaticResource DwSubtleCardStyle}" Padding="14">
                                                 <StackPanel Spacing="2">
                                                     <TextBlock Text="Battery Saver" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" />
-                                                    <TextBlock Text="Lower bandwidth to extend tablet battery." FontSize="12" Foreground="{StaticResource DwTextSecondaryBrush}" />
+                                                    <TextBlock Text="Use less bandwidth to save battery." FontSize="12" Foreground="{StaticResource DwTextSecondaryBrush}" />
                                                 </StackPanel>
                                             </Border>
                                         </Button>
@@ -861,7 +939,7 @@
                                 </Grid>
                                 <ToggleSwitch x:Name="SettingsViewOnlyToggle" Header="View-only mode by default (disable touch &amp; keyboard)"
                                               Toggled="OnSettingsConnToggled" />
-                                <ToggleSwitch x:Name="SettingsAudioToggle" Header="Forward computer audio to tablet"
+                                <ToggleSwitch x:Name="SettingsAudioToggle" Header="Forward computer audio to Viewer"
                                               IsOn="True" Toggled="OnSettingsConnToggled" />
                                 <Button Content="Revoke Active Trust" Click="OnRevokeClick" Style="{StaticResource DwSecondaryButtonStyle}"
                                         Foreground="{StaticResource DwDangerBrush}" HorizontalAlignment="Left" />
@@ -872,7 +950,7 @@
                         <Border x:Name="SetPaneDisplayQ" Visibility="Collapsed" Style="{StaticResource DwCardStyle}" Padding="20">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="DISPLAY &amp; QUALITY DEFAULTS" Style="{StaticResource DwSectionHeaderStyle}" />
-                                <TextBlock Text="Arrange your tablet screen, adjust refresh rate, and select quality presets in the Display tab."
+                                <TextBlock Text="Preview your display layout, adjust refresh rate, and select quality presets in the Display tab."
                                            Style="{StaticResource DwCardBodyStyle}" />
                                 <Button Content="Open Display Preferences" Click="OnJumpToDisplayClick" Style="{StaticResource DwPrimaryButtonStyle}" HorizontalAlignment="Left" />
                             </StackPanel>
@@ -893,10 +971,9 @@
 
                             <Border Style="{StaticResource DwCardStyle}" Padding="18">
                                 <StackPanel Spacing="10">
-                                    <TextBlock Text="VIRTUAL DISPLAY DRIVER (DESKWINGIDD)" Style="{StaticResource DwSectionHeaderStyle}" />
+                                    <TextBlock Text="VIRTUAL DISPLAY DRIVER" Style="{StaticResource DwSectionHeaderStyle}" />
                                     <TextBlock x:Name="AdvDriverStatusText" Text="Checking driver interface..." Style="{StaticResource DwCardBodyStyle}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button Content="Install Driver" Click="OnInstallDriverClick" Style="{StaticResource DwPrimaryButtonStyle}" Padding="14,8" />
                                         <Button Content="View Driver Setup Guide" Click="OnOpenExtendSetupGuideClick" Style="{StaticResource DwSecondaryButtonStyle}" />
                                     </StackPanel>
                                 </StackPanel>
@@ -909,9 +986,9 @@
                                         <ComboBox x:Name="AdbDeviceCombo" MinWidth="270" SelectionChanged="OnAdbComboChanged" />
                                         <Button Content="Scan ADB" Click="OnScanAdbClick" Style="{StaticResource DwSecondaryButtonStyle}" />
                                     </StackPanel>
-                                    <TextBox x:Name="AdbSerialBox" Header="Manual ADB Serial Override" PlaceholderText="RZ2Y900A2ER"
+                                    <TextBox x:Name="AdbSerialBox" Header="Manual ADB Serial Override" PlaceholderText="Device serial"
                                              HorizontalAlignment="Left" MinWidth="270" TextChanged="OnAdbSerialTextChanged" />
-                                    <TextBlock x:Name="AdvLanInfoText" Text="Wi-Fi mTLS pairing details appear here when Wi-Fi mode is active."
+                                    <TextBlock x:Name="AdvLanInfoText" Text="Wi-Fi TLS pairing details appear here when Wi-Fi mode is active."
                                                FontSize="12" FontFamily="Consolas" Foreground="{StaticResource DwTextSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                             </Border>
@@ -933,7 +1010,7 @@
                         <Border x:Name="SetPaneAbout" Visibility="Collapsed" Style="{StaticResource DwCardStyle}" Padding="24">
                             <StackPanel Spacing="10">
                                 <TextBlock Text="DeskWing" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource DwTextPrimaryBrush}" />
-                                <TextBlock Text="Version 1.0 · Windows 11 Second Display Companion" Style="{StaticResource DwCardBodyStyle}" />
+                                <TextBlock Text="Windows 11 Second Display Companion" Style="{StaticResource DwCardBodyStyle}" />
                                 <TextBlock Text="Hardware-accelerated H.264 streaming over USB Cable or encrypted Wi-Fi with explicit per-session approval." Style="{StaticResource DwCardBodyStyle}" />
                             </StackPanel>
                         </Border>
@@ -943,27 +1020,37 @@
                     <StackPanel x:Name="PageHelp" Visibility="Collapsed" Spacing="16">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Help" Style="{StaticResource DwPageTitleStyle}" />
-                            <TextBlock Text="Quick guides for connecting your tablet and using gestures." Style="{StaticResource DwPageSubtitleStyle}" />
+                            <TextBlock Text="Quick guides for connecting your device and using gestures." Style="{StaticResource DwPageSubtitleStyle}" />
                         </StackPanel>
 
                         <Border Style="{StaticResource DwCardStyle}">
                             <StackPanel Spacing="6">
-                                <TextBlock Text="Connecting with a USB Cable or Wi-Fi" Style="{StaticResource DwCardTitleStyle}" />
-                                <TextBlock Text="1. Plug your tablet into your PC with a data-capable USB cable (or join the same Wi-Fi network).&#x0a;2. Open DeskWing Viewer on your tablet and choose a display mode here.&#x0a;3. Confirm the pairing prompt on your PC to start streaming." Style="{StaticResource DwCardBodyStyle}" />
+                                <TextBlock Text="Where are you stuck?" Style="{StaticResource DwCardTitleStyle}" />
+                                <TextBlock Text="Start with Mirror Display. Start mirroring on the PC, connect in DeskWing Viewer, then approve the request on this PC." Style="{StaticResource DwCardBodyStyle}" />
+                                <Expander Header="My USB device is missing" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <TextBlock Text="Use a data cable. This build needs Android SDK Platform-Tools under %LOCALAPPDATA%\Android\Sdk\platform-tools. Enable USB debugging, unlock the device and authorize only your own PC. In Advanced Settings, scan for devices and select the device. Disable debugging after use if you no longer need it." Style="{StaticResource DwCardBodyStyle}" IsTextSelectionEnabled="True" />
+                                </Expander>
+                                <Expander Header="My PC is missing on Wi-Fi" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <TextBlock Text="Join the same trusted private network on both devices. Choose Wi-Fi on the PC and start mirroring. Check that the network allows devices to communicate. In Viewer, select your PC or use Add LAN PC. Decline unexpected requests." Style="{StaticResource DwCardBodyStyle}" />
+                                </Expander>
+                                <Expander Header="I want a separate desktop" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <TextBlock Text="In DeskWing setup, select the optional Amyuni USB Mobile Monitor driver. It may open a third-party advertising page. Select Extend Display and connect your viewer to create a separate Windows desktop." Style="{StaticResource DwCardBodyStyle}" />
+                                </Expander>
+                                <Button Content="Back to Devices" Click="OnHelpDevicesClick" Style="{StaticResource DwSecondaryButtonStyle}" />
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource DwCardStyle}">
                             <StackPanel Spacing="6">
-                                <TextBlock Text="Tablet Touch, Trackpad &amp; Keyboard" Style="{StaticResource DwCardTitleStyle}" />
-                                <TextBlock Text="• Direct Touch: Tap to click, drag to move, long-press to right-click, two-finger drag to scroll.&#x0a;• Trackpad: Slide one finger for relative cursor control, tap to click, two-finger tap to right-click.&#x0a;• Floating Pill: Tap the status pill at the top of your tablet to switch modes, open the keyboard, toggle audio, or disconnect." Style="{StaticResource DwCardBodyStyle}" />
+                                <TextBlock Text="Touch, Trackpad &amp; Keyboard" Style="{StaticResource DwCardTitleStyle}" />
+                                <TextBlock Text="• Direct Touch: Tap to click, drag to move, long-press to right-click, two-finger drag to scroll.&#x0a;• Trackpad: Slide one finger for relative cursor control, tap to click, two-finger tap to right-click.&#x0a;• Floating Pill: Tap the status pill at the top of the screen to switch modes, open the keyboard, toggle audio, or disconnect." Style="{StaticResource DwCardBodyStyle}" />
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource DwCardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Troubleshooting &amp; Diagnostics" Style="{StaticResource DwCardTitleStyle}" />
-                                <TextBlock Text="If your tablet cannot connect or Extended Display needs setup, check the technical logs and driver tools in Advanced Settings." Style="{StaticResource DwCardBodyStyle}" />
+                                <TextBlock Text="If your device cannot connect or Extended Display needs setup, check the technical logs and driver tools in Advanced Settings." Style="{StaticResource DwCardBodyStyle}" />
                                 <Button Content="Open Advanced Settings" Click="OnOpenAdvancedFromHelpClick" Style="{StaticResource DwSecondaryButtonStyle}" HorizontalAlignment="Left" />
                             </StackPanel>
                         </Border>

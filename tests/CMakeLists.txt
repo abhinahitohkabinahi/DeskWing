@@ -29,6 +29,9 @@ target_link_libraries(session_integration_tests PRIVATE ws2_32 crypt32 bcrypt)
 
 add_executable(driver_broker_tests
     driver_broker_tests.cpp
+    ../host/amyuni_display.cpp
+    ../host/window_capture.cpp
+    ../host/dxgi_capture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../host/driver_broker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../host/display_topology.cpp
 )
@@ -37,7 +40,8 @@ target_include_directories(driver_broker_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../host
     ${CMAKE_CURRENT_SOURCE_DIR}/../driver
 )
-target_link_libraries(driver_broker_tests PRIVATE setupapi d3d11 dxgi)
+target_link_libraries(driver_broker_tests PRIVATE setupapi d3d11 dxgi cfgmgr32 dwmapi)
+target_compile_definitions(driver_broker_tests PRIVATE NOMINMAX UNICODE _UNICODE)
 
 add_executable(pipe_tests
     pipe_tests.cpp
@@ -48,6 +52,7 @@ target_include_directories(pipe_tests PRIVATE
 )
 target_link_libraries(pipe_tests PRIVATE advapi32)
 target_compile_definitions(pipe_tests PRIVATE
+    DESKWING_ISOLATED_PIPE_TEST
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
@@ -55,6 +60,8 @@ target_compile_definitions(pipe_tests PRIVATE
 )
 
 enable_testing()
+add_executable(driver_install_tests driver_install_tests.cpp)
+add_test(NAME DriverInstallTests COMMAND driver_install_tests)
 add_test(NAME ProtocolTests COMMAND protocol_tests)
 add_test(NAME AuthUnitTests COMMAND auth_unit_tests)
 add_test(NAME SessionIntegrationTests COMMAND session_integration_tests)

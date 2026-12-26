@@ -9,6 +9,7 @@ namespace tabdisplay::host {
 struct DriverHealth {
     bool installed = false;
     bool active = false;
+    bool amyuni = false;
     std::string message;
 };
 
